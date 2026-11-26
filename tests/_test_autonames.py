@@ -4,7 +4,10 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engines"))
 
-import io, sys, json, threading, os, tempfile, shutil
+import io, json, threading, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 import mt_config, mt_gui
 
@@ -60,30 +63,36 @@ assert mt_config.detect_names(["张三打李四。"], "zh") == []
 assert mt_config.detect_names(["김철수가 갔다."], "ko") == []
 print("detect_names 中韩跳过 ✓")
 
-# 2) 端到端（无 names.txt，纯自动识别 + 默认端点翻1条）
-tmp = tempfile.mkdtemp()
-src = os.path.join(tmp, "ManualTransFile.json")
-json.dump({"Alice went home.": "", "Alice is tired.": ""}, open(src, "w", encoding="utf-8"),
-          ensure_ascii=False)
-pipe = mt_gui.Pipe(src, os.path.join(tmp, "work"), "en", "zh-CN", threading.Event(),
-                   lambda s, d, t, n: None, lambda m: print("[log]", m))
-dst, ok, drop = pipe.run()
-out = json.load(open(dst, encoding="utf-8"))
-print("结果:", out)
-assert ok == 2
-assert "Alice" in out["Alice went home."], "开启识别时应保持原文 Alice"
-shutil.rmtree(tmp)
+# 2) 使用模拟接口走完整管线，分别验证开启和关闭自动识别。
+def mock_translate(request, timeout):
+    queries = parse_qs(urlsplit(request.full_url).query)["q"]
+    translations = []
+    for query in queries:
+        translated = query.replace("Alice", "爱丽丝").replace(" went home.", "回家了。")
+        translated = translated.replace(" is tired.", "累了。")
+        translations.append([translated, "en"])
+    return io.BytesIO(json.dumps(translations, ensure_ascii=False).encode("utf-8"))
 
-# 3) 关闭自动识别：人名交给机翻
-tmp = tempfile.mkdtemp()
-src = os.path.join(tmp, "ManualTransFile.json")
-json.dump({"Alice went home.": ""}, open(src, "w", encoding="utf-8"), ensure_ascii=False)
-pipe = mt_gui.Pipe(src, os.path.join(tmp, "work"), "en", "zh-CN", threading.Event(),
-                   lambda s, d, t, n: None, lambda m: print("[log]", m), auto_names=False)
-dst, ok, drop = pipe.run()
-out = json.load(open(dst, encoding="utf-8"))
-print("关闭识别结果:", out)
-assert ok == 1
-v = out["Alice went home."]
-assert "Alice" not in v or "爱丽丝" in v, "关闭识别后人名由机翻处理"
+
+def run_pipe(lines, auto_names):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        src = root / "ManualTransFile.json"
+        src.write_text(json.dumps(dict.fromkeys(lines, "")), encoding="utf-8")
+        (root / "names.txt").touch()  # 屏蔽本机词表，测试自动识别。
+        pipe = mt_gui.Pipe(str(src), str(root / "work"), "en", "zh-CN", threading.Event(),
+                           lambda *args: None, lambda m: print("[log]", m), auto_names=auto_names)
+        with patch("urllib.request.urlopen", side_effect=mock_translate):
+            dst, ok, drop = pipe.run()
+        assert (ok, drop) == (len(lines), 0)
+        return json.loads(Path(dst).read_text(encoding="utf-8"))
+
+
+out = run_pipe(["Alice went home.", "Alice is tired."], auto_names=True)
+assert out == {"Alice went home.": "Alice回家了。", "Alice is tired.": "Alice累了。"}, out
+print("自动识别保留 Alice ✓")
+
+out = run_pipe(["Alice went home."], auto_names=False)
+assert out == {"Alice went home.": "爱丽丝回家了。"}, out
+print("关闭识别后人名由接口翻译 ✓")
 print("ALL TESTS PASS")

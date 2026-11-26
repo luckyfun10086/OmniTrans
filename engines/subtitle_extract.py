@@ -31,9 +31,15 @@ def is_own_output(fname):
     return any(low.endswith(f".{tl}{ext}") for ext in lib.SUB_EXTS)
 
 def collect(path):
-    """目录 → 递归收集全部字幕文件（排序保证确定性）；文件 → [该文件]。"""
+    """目录递归收集字幕；字幕文件直接读取；音视频文件选用同名 SRT。"""
     if os.path.isfile(path):
-        return [path]
+        stem, suffix = os.path.splitext(path)
+        if suffix.lower() in lib.SUB_EXTS:
+            return [path]
+        if suffix.lower() in mt_config._MEDIA_EXTS:
+            srt = stem + ".srt"
+            return [srt] if os.path.isfile(srt) else []
+        return []
     out = []
     for root, dirs, files in os.walk(path):
         dirs.sort()

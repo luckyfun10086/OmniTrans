@@ -36,7 +36,7 @@ try:
 except FileNotFoundError:
     name_zh = {}
 
-tokre = re.compile(r"〔T[0-9a-f]{8}〕")
+tokre = mt_config.MASKED_TOKEN_RE
 # 容错匹配：括号变形/空格/全角Ｔ/全角数字
 loose = re.compile(r"[〔【\[\(（]\s*[TtＴ]\s*([0-9a-fA-F]{8})\s*[〕】\]\)）]")
 FW = str.maketrans("０１２３４５６７８９ａｂｃｄｅｆＡＢＣＤＥＦ", "0123456789abcdefABCDEF")
@@ -49,16 +49,7 @@ def unmask_key(s):
     """键（原文匹配键）必须还原成英文原词，MTool 按精确原文匹配"""
     return tokre.sub(lambda m: tokens.get(m.group(0), m.group(0)), canon(s))
 
-def unmask_val(s):
-    """值（译文）里人名替换为中文译名"""
-    def r(m):
-        o = tokens.get(m.group(0))
-        return name_zh.get(o, o) if o is not None else m.group(0)
-    return tokre.sub(r, canon(s))
-
-# RPG Maker 合法转义后续字符集；之外的一律去掉反斜杠
-VALID_NEXT = set('nNvVcCiIpPGFSfuwMLjsbot' + chr(92) + '{}<>|.^^$[]()')
-
+target = mt_config.load_env().get("MT_TL", "zh-CN")
 ok = drop_tok = drop_nl = empty = 0
 # 保留原有已翻译条目（顺带修复历史批量解析污染：\"['译文','ja']\" → 译文）
 out = {k: mt_config.repair_value(v) for k, v in orig.items()}
@@ -69,17 +60,13 @@ for k, v in data.items():
         empty += 1
         continue
     ktoks = tokre.findall(k)
-    if Counter(ktoks) != Counter(tokre.findall(canon(v))):
+    canonical = canon(v)
+    if Counter(ktoks) != Counter(tokre.findall(canonical)):
         drop_tok += 1
         data[k] = ""   # 清掉坏值，让下次 mt_translate.py（--seg）重翻
         continue  # 记号丢失：留空回退原文
     en = unmask_key(k)
-    zh = unmask_val(v)
-    # 机翻痕迹清理（注意：只用 [ \t]，绝不碰换行）
-    zh = re.sub(r'(?<=[\u4e00-\u9fff〔])[ \t]+(?=[\u4e00-\u9fff〔〕])', '', zh)
-    zh = re.sub(r'[ \t]*([。！？，、：；…～—])[ \t]*', r'\1', zh)
-    # 非法转义消毒
-    zh = re.sub(r'\\(.)', lambda m: m.group(0) if m.group(1) in VALID_NEXT else m.group(1), zh)
+    zh = mt_config.restore_masked_translation(k, canonical, tokens, name_zh, target)
     if en.count("\n") != zh.count("\n"):
         drop_nl += 1
         data[k] = ""

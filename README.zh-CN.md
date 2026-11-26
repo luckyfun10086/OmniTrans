@@ -22,7 +22,7 @@ Ruby Marshal 编解码器通过字节级规范字节串、300 轮 fuzz 与 `ruby
 
 到 [**Releases**](https://github.com/luckyfun10086/OmniTrans/releases) 页面下载 `OmniTrans.exe`
 ——Windows 独立可执行文件（约 11MB），无需安装 Python。v2.0.0 起提供引擎支持
-（现 11 种：8 游戏引擎 + 字幕 + 音视频听译 + 漫画）、三标签页界面与暗色模式。
+（最初包含 8 个游戏引擎、字幕、音视频听译和漫画）及暗色模式。
 `.env`、`names.txt`、`mt_work/` 全部生成在 exe 同目录。
 
 ## 隐私与安全设计
@@ -85,48 +85,41 @@ AI 模式**一次请求批量翻 24 条**（带 id 对齐的 JSON、等长校验
 > 想要更好效果，请在下方接口栏配置 DeepL/LLM 端点。免费端点为非官方接口，随时
 > 可能变更或限流；届时换任意自定义接口即可继续使用。请仅翻译你有权使用的内容。
 
-## 上位机（推荐）—— 三大功能分区
+## 桌面工作台
 
-界面按标签页分区：
+运行 `启动机翻上位机.bat` 或 `python mt_gui.py`。左侧可切换五个页面。
 
-1. **⚡ 快速翻译** —— 顶部选 **源语言 → 目标语言**，把 MTool 导出的 json（或任意
-   `*_extracted.json`）拖进窗口，点「开始」：① 清洗掩码 → ② 机翻（进度条+速度+剩余时间）→
-   ③ 回填校验
-2. **🎮 游戏汉化** —— 把 **游戏目录 / EXE** 拖到窗口任意位置：自动识别引擎（显示引擎徽章），
-   引导式流程 ② 提取文本 → ③ 开始翻译 → ④ 导入游戏；底部表格实时列出全部引擎支持状态
-3. **⚙ 设置** —— 翻译接口配置 + 自定义背景图（显示在「快速翻译」投放卡，
-   需 Pillow，缺失时自动提示安装；`MT_BG`）
-4. **📚 图书馆** —— 本地翻译记录，翻完自动收录、导入后打勾
-5. **✏️ 译文微调** —— 翻完先搜原文/译文、双击修改，再导入游戏
+1. **快速翻译**。拖入 MTool 导出的 JSON 或引擎提取的 JSON，也可点击「选择文件」。设置源语言和目标语言后点击「开始翻译」。
+2. **游戏汉化**。拖入或选择游戏目录、EXE、字幕、音视频或漫画。识别后可提取文本、翻译、导入游戏或导出 MTool JSON。导入时使用当前译文，也可选择已有的译文文件。
+3. **设置**。配置翻译接口和投放区背景图。背景图使用 Pillow。
+4. **图书馆**。翻译完成后自动收录，可查看导入状态、打开游戏或译文所在目录。
+5. **译文微调**。搜索原文或译文，双击条目或按 Enter 编辑，再保存到原译文文件。
 
-右上角 **暗色/亮色主题切换**（☀/🌙）持久化到 `.env`（`MT_THEME`），默认暗色。
-翻译完成后自动询问是否导入游戏并跳回游戏页。随时可取消，断点续翻。
+底部进度和日志在五个页面都可查看。翻译可取消并断点续翻。游戏译文生成后会提示是否导入。侧栏的语言和主题偏好保存到 `.env`，首次启动默认浅色。
 
-校验失败的条目自动进入分段扫尾重翻（记号绝不可能丢）。exe 版拖拽开箱即用；
-源码运行需 `pip install tkinterdnd2`（未装时自动退化为点选文件），可选
-`pip install sv-ttk`（Win11 风格现代主题，未装时用经典主题）。
+按 Ctrl+1 至 Ctrl+5 切换页面，Ctrl+O 选择文件，Ctrl+Shift+O 选择文件夹。源码运行时可安装 `tkinterdnd2` 启用拖放。
 
 > 重新打包（引擎脚本以数据文件形式打入 exe，`--add-data` 各项不可省略）：
-```
-pip install pyinstaller
-pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 
-  --collect-all sv_ttk 
-  --add-data "engines/rpg_extract.py;engines/" --add-data "engines/rpg_apply.py;engines/" 
-  --add-data "engines/rva_extract.py;engines/" --add-data "engines/rva_apply.py;engines/" 
-  --add-data "engines/rvdata.py;engines/" 
-  --add-data "engines/srpg_extract.py;engines/" --add-data "engines/srpg_apply.py;engines/" 
-  --add-data "engines/krkr_extract.py;engines/" --add-data "engines/krkr_apply.py;engines/" 
-  --add-data "engines/krkr_xp3.py;engines/" 
-  --add-data "engines/renpy_extract.py;engines/" --add-data "engines/renpy_apply.py;engines/" 
-  --add-data "engines/renpy_rpyc.py;engines/" 
-  --add-data "engines/tyrano_extract.py;engines/" --add-data "engines/tyrano_apply.py;engines/" 
-  --add-data "engines/unity_extract.py;engines/" --add-data "engines/unity_apply.py;engines/"
-  --add-data "engines/wolf_extract.py;engines/" --add-data "engines/wolf_apply.py;engines/"
-  --add-data "engines/ain_extract.py;engines/" --add-data "engines/ain_apply.py;engines/"
-  --add-data "engines/subtitle_extract.py;engines/" --add-data "engines/subtitle_apply.py;engines/"
-  --add-data "engines/subtitle_lib.py;engines/"
-  --add-data "engines/media_extract.py;engines/"
-  --add-data "engines/comic_extract.py;engines/" --add-data "engines/comic_apply.py;engines/" --add-data "engines/comic_lib.py;engines/"
+```powershell
+pip install pyinstaller tkinterdnd2
+pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 `
+  --add-data "mt_config.py;." `
+  --add-data "engines/rpg_extract.py;engines/" --add-data "engines/rpg_apply.py;engines/" `
+  --add-data "engines/rva_extract.py;engines/" --add-data "engines/rva_apply.py;engines/" `
+  --add-data "engines/rvdata.py;engines/" `
+  --add-data "engines/srpg_extract.py;engines/" --add-data "engines/srpg_apply.py;engines/" `
+  --add-data "engines/krkr_extract.py;engines/" --add-data "engines/krkr_apply.py;engines/" `
+  --add-data "engines/krkr_xp3.py;engines/" `
+  --add-data "engines/renpy_extract.py;engines/" --add-data "engines/renpy_apply.py;engines/" `
+  --add-data "engines/renpy_rpyc.py;engines/" `
+  --add-data "engines/tyrano_extract.py;engines/" --add-data "engines/tyrano_apply.py;engines/" `
+  --add-data "engines/unity_extract.py;engines/" --add-data "engines/unity_apply.py;engines/" `
+  --add-data "engines/wolf_extract.py;engines/" --add-data "engines/wolf_apply.py;engines/" `
+  --add-data "engines/ain_extract.py;engines/" --add-data "engines/ain_apply.py;engines/" `
+  --add-data "engines/subtitle_extract.py;engines/" --add-data "engines/subtitle_apply.py;engines/" `
+  --add-data "engines/subtitle_lib.py;engines/" `
+  --add-data "engines/media_extract.py;engines/" `
+  --add-data "engines/comic_extract.py;engines/" --add-data "engines/comic_apply.py;engines/" --add-data "engines/comic_lib.py;engines/" `
   --add-data "engines/mtool_export.py;engines/" mt_gui.py
 ```
 
@@ -322,15 +315,16 @@ python engines/subtitle_apply.py <目录> <名>_extracted_translated.json   # ep
 
 ### 无字幕音视频（本地 Whisper 听译）
 
-拖入视频目录（或音频）即识别为「Video / Audio」引擎。每个文件用
+拖入音视频文件或目录即识别为「Video / Audio」引擎。每个文件用
 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) **本地**听译
 （CPU int8，音频绝不上传）生成同名 `.srt`，再走上面的字幕链路；已有同名
 `.srt` 的媒体直接复用。听译进度实时流进 GUI 日志区。
 
-- 依赖：`pip install faster-whisper`（约 150MB；GUI 首次使用弹窗自动安装，同 UnityPy）
+- 打包版通过 PATH 中的 Python 3.10+ 运行听译和漫画 OCR。GUI 可在首次使用时安装 `faster-whisper`（约 150MB）。
 - 模型：首次听译自动下载并缓存（默认 `small` ≈ 244MB）；`.env` 里 `MT_ASR_MODEL`
   可换 tiny～large-v3；HuggingFace 下载慢可设环境变量 `HF_ENDPOINT=https://hf-mirror.com`
-- 源语言逐文件自动检测（`.env` 设了具体 `MT_SL` 则按它听译）
+- 在游戏汉化页可选择「听译语言」。选择「日本語」时会保留稍长的语音边缘，帮助识别停顿附近的轻读音节。命令行可用 `python engines/media_extract.py "视频.mp4" --source-language ja`，省略语言选项时读取 `.env` 的 `MT_SL`（默认自动识别）。
+- 要重新听译时，把媒体复制到没有同名 `.srt` 的目录再提取。桌面端输出独立字幕文件。
 
 ### 漫画（图片文件夹 / CBZ）
 
@@ -347,8 +341,8 @@ python engines/subtitle_apply.py <目录> <名>_extracted_translated.json   # ep
   字体自动取系统 CJK 字体，`.env` 里 `MT_FONT` 可指定
 - **日漫（竖排）**：装 [manga-ocr](https://github.com/kha-white/manga-ocr)
   （`pip install manga-ocr`，含 PyTorch 约 700MB + 模型约 440MB）——检测仍用
-  RapidOCR，每只气泡裁片交给漫画专用模型重新识别，乱码碎片变成完整句子。
-  装好即自动启用（`MT_COMIC_OCR=auto`；可强制 `manga` / `rapid`）
+  RapidOCR，日文候选气泡由 Manga OCR 复读。在游戏汉化页选择「日本語」可启用日文识别流程。命令行可用 `python engines/comic_extract.py "漫画.cbz" --source-language ja`。
+  `.env` 的 `MT_COMIC_OCR=auto` 会在日文或自动语言模式下尝试已安装的 Manga OCR，也可指定 `manga` 或 `rapid`。专用模型无法运行时会记录原因并继续使用 RapidOCR。
 
 ### SRPG Studio 游戏专用流程
 

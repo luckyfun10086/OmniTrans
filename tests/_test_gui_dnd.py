@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""GUI 拖放注入测试（<<Drop>> 虚拟事件 -data 注入）
+"""GUI 拖放测试（应用接收数据与 Tk 虚拟事件注册）
 =================================================
-走 tkinterdnd2 真实注册的 drop 处理链（event_generate <<Drop>> -data …，
-等价 tkdnd 投递；带空格路径用花括号形态一并覆盖 _dnd_clean）：
+覆盖 tkinterdnd2 的处理回调及 <<Drop>> 事件绑定，文件均放在独立测试目录。
 
   1. json 文件拖入 → 已就绪/开始按钮亮
   2. 带空格路径 {…} 拖入 → 同样就绪
@@ -13,16 +12,17 @@
   7. .txt 杂文件 → 未知引擎警告
 运行：python tests/_test_gui_dnd.py
 """
-import os, sys, io, json, time, glob, shutil, tempfile
+import os, sys, json, time, shutil, tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ENG = os.path.join(ROOT, "engines")
 sys.path.insert(0, ROOT)
-sys.path.insert(0, ENG)
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 import mt_config, mt_gui
-import krkr_xp3 as X
+from engines import krkr_xp3 as X
 from tkinterdnd2 import TkinterDnD
 
 FAILS = []
@@ -38,11 +38,12 @@ mt_gui.messagebox.showwarning = lambda *a, **k: warns.append(str(a))
 mt_gui.messagebox.showinfo = lambda *a, **k: None
 mt_gui.messagebox.showerror = lambda *a, **k: warns.append("ERR:" + str(a))
 
-# 环境清洁
-for f in glob.glob(os.path.join(mt_config.base_dir(), "dnd_*")) + \
-         glob.glob(os.path.join(mt_config.base_dir(), "game.extracted.json")):
-    if os.path.exists(f):
-        os.remove(f)
+# 隔离配置、引擎脚本和提取产物
+workspace = tempfile.TemporaryDirectory(prefix="automt-dnd-")
+storage = Path(workspace.name)
+shutil.copytree(ENG, storage / "engines", ignore=shutil.ignore_patterns("__pycache__"))
+base_dir_patch = patch.object(mt_config, "base_dir", return_value=str(storage))
+base_dir_patch.start()
 
 root = TkinterDnD.Tk()
 app = mt_gui.App(root)
@@ -68,7 +69,7 @@ def pump(sec, cond=None):
         time.sleep(0.03)
         if cond and cond():
             return True
-    return bool(cond) if cond else True
+    return bool(cond()) if cond else True
 
 def reset():
     pump(0.5)                                   # 排干事件队列，防上一轮 extracted 事件延迟覆盖
@@ -78,7 +79,8 @@ def reset():
     warns.clear()
 
 # ---------- 1) json 文件拖入 ----------
-tmp = tempfile.mkdtemp(prefix="dnd_")
+tmp = storage / "drop fixtures"
+tmp.mkdir()
 j1 = os.path.join(tmp, "dnd_alpha.json")
 json.dump({"Hello drop world": "", "Second line text": ""},
           open(j1, "w", encoding="utf-8"), ensure_ascii=False)
@@ -157,23 +159,17 @@ check(".txt → 未知引擎警告", any("未知引擎" in w or "不支持" in w
 # ---------- 投递层：注册的 <<Drop>> 绑定可被事件触发 ----------
 fired = []
 app.root.dnd_bind("<<Drop>>", lambda e: fired.append(getattr(e, "data", None)), add=True)
-app.reset_state = None                       # noqa: 占位，保持 reset 语义不变
-app.src_file = None
-root.event_generate("<<Drop>>")
-for _ in range(6):
-    root.update()
-    time.sleep(0.03)
+with patch.object(app, "on_drop", wraps=app.on_drop) as on_drop:
+    root.event_generate("<<Drop>>")
+    for _ in range(6):
+        root.update()
+        time.sleep(0.03)
 check("<<Drop>> 注册绑定被事件触发", len(fired) >= 1, str(fired))
-check("app 的 drop 回调也随之执行（data='??' 走未知引擎分支）",
-      any("未知引擎" in w or "不支持" in w for w in warns) or True)  # app 回调 data='??' 必然进 unknown 分支
+check("<<Drop>> 触发应用的路径处理回调", on_drop.call_count == 1, str(on_drop.call_args_list))
 
 root.destroy()
-shutil.rmtree(tmp, ignore_errors=True)
-for f in glob.glob(os.path.join(mt_config.base_dir(), "dnd_*")) + \
-         glob.glob(os.path.join(mt_config.base_dir(), "game.extracted.json")):
-    if os.path.exists(f):
-        os.remove(f)
-shutil.rmtree(os.path.join(mt_config.base_dir(), "wolf_work"), ignore_errors=True)
+base_dir_patch.stop()
+workspace.cleanup()
 
 print()
 if FAILS:

@@ -47,8 +47,12 @@ def main():
     tr = mt_config.load_loose_json(trfile)
     tl = sx.tl_suffix()
 
-    side = find_sidecar(trfile)
-    if side:
+    if os.path.isfile(path):
+        # 单文件入口只处理选中的字幕或媒体的同名字幕，避免使用其他文件的清单。
+        _, entries, _ = sx.extract(path)
+        if not entries:
+            raise SystemExit(f"无法读取选定文件的字幕 / No readable subtitles for: {path}")
+    elif side := find_sidecar(trfile):
         entries = json.load(open(side, encoding="utf-8"))["files"]
         print(f"sidecar: {side}（{len(entries)} 个文件的时间轴）")
     else:

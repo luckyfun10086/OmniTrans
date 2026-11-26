@@ -15,6 +15,7 @@
 响应格式自动识别：谷歌 /t 列表、DeepL {"translations":[{"text":..}]}、纯文本
 """
 import os, re, sys, json, urllib.parse
+from functools import lru_cache
 
 DEFAULT_ENDPOINT = ("https://clients5.google.com/translate_a/t"
                     "?client=dict-chrome-ex&sl={sl}&tl={tl}&q={q}")
@@ -162,6 +163,62 @@ def dump_json_atomic(path, obj, indent=1):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=indent)
     os.replace(tmp, path)      # 同目录替换：Windows 上也是原子操作
+
+
+MASKED_TOKEN_RE = re.compile(r"〔T[0-9a-f]{8}〕")
+_HORIZONTAL_PADDING = " \t\u00a0\u3000"
+_VALID_ESCAPE_NEXT = set('nNvVcCiIpPGFSfuwMLjsbot' + chr(92) + '{}<>|.^^$[]()')
+
+
+def restore_masked_translation(source, translated, tokens, names, target):
+    """将已归一的译文记号回填，沿用原文的控制码和换行周围的留白。"""
+    def unmask_and_clean(part):
+        def restore(match):
+            original = tokens.get(match[0])
+            return names.get(original, original) if original is not None else match[0]
+
+        text = MASKED_TOKEN_RE.sub(restore, part)
+        text = re.sub(r'(?<=[\u4e00-\u9fff〔])[ \t]+(?=[\u4e00-\u9fff〔〕])', '', text)
+        text = re.sub(r'[ \t]*([。！？，、：；…～—])[ \t]*', r'\1', text)
+        return re.sub(r'\\(.)', lambda m: m[0] if m[1] in _VALID_ESCAPE_NEXT else m[1], text)
+
+    if (target or "").lower().replace("_", "-").split("-")[0] not in ("zh", "ja"):
+        return unmask_and_clean(translated)
+
+    def structural_markers(text):
+        return [m for m in MASKED_TOKEN_RE.finditer(text)
+                if tokens.get(m[0], "").startswith(("\\", "\n"))]
+
+    source_marks = structural_markers(source)
+    translated_marks = structural_markers(translated)
+    if not source_marks or [m[0] for m in source_marks] != [m[0] for m in translated_marks]:
+        return unmask_and_clean(translated)
+
+    def split_parts(text, marks):
+        start = 0
+        for mark in marks:
+            yield text[start:mark.start()]
+            start = mark.end()
+        yield text[start:]
+
+    result = []
+    for i, (original, localized) in enumerate(zip(split_parts(source, source_marks),
+                                                  split_parts(translated, translated_marks))):
+        localized = unmask_and_clean(localized)
+        if not original.strip(_HORIZONTAL_PADDING) and not localized.strip(_HORIZONTAL_PADDING):
+            result.append(original)
+        else:
+            if i > 0:
+                stripped = original.lstrip(_HORIZONTAL_PADDING)
+                prefix = original[:len(original) - len(stripped)]
+                localized = prefix + localized.lstrip(_HORIZONTAL_PADDING)
+            if i < len(source_marks):
+                suffix = original[len(original.rstrip(_HORIZONTAL_PADDING)):]
+                localized = localized.rstrip(_HORIZONTAL_PADDING) + suffix
+            result.append(localized)
+        if i < len(source_marks):
+            result.append(tokens[source_marks[i][0]])
+    return "".join(result)
 
 
 # ---------- AI 批量翻译（OpenAI 兼容；N 条打包 + 等长校验） ----------
@@ -513,106 +570,102 @@ def engine_applier(key):
 
 ENGINE_EXTRACTORS = {k: e["extractor"] for k, e in ENGINES.items() if e.get("extractor")}
 
-# ---------- UnityPy 检测与安装（GUI 用；不在此 import UnityPy 以免 PyInstaller 打包） ----------
-def check_unitypy():
-    """检测 UnityPy 是否可用（含系统 site-packages 补找）。返回 True/False。"""
+# ---------- 可选的 Python 依赖（源码和 Windows 打包版） ----------
+@lru_cache(maxsize=1)
+def _external_python():
+    """定位可独立运行引擎的 Python，以及该解释器的三方包目录。"""
+    import shutil
+    import subprocess
+
+    command = shutil.which("python")
+    if not command or os.path.normcase(command) == os.path.normcase(sys.executable):
+        return None, ()
+    probe = ("import json, os, site, sys;"
+             "home = os.path.dirname(sys.executable);"
+             "prefix = os.path.dirname(home) if os.path.basename(home).lower() == 'scripts' else home;"
+             "print(json.dumps([list(sys.version_info[:2]),"
+             "                  [*site.getsitepackages([prefix, sys.prefix]),"
+             "                   site.getusersitepackages()]]))")
+    try:
+        output = subprocess.run([command, "-I", "-S", "-c", probe], capture_output=True,
+                                encoding="utf-8", check=True, timeout=5,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        version, paths = json.loads(output.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None, ()
+    if tuple(version) < (3, 10):
+        return None, ()
+    return command, tuple(path for path in paths if path and os.path.isabs(path))
+
+
+def _dependency_available(module, *, engine=True):
     import importlib.util
-    if importlib.util.find_spec("UnityPy") is not None:
-        return True
-    # 补找系统安装路径（打包 exe 不含 pip 包路径）
-    import site as _site
-    paths = list(_site.getsitepackages()) if hasattr(_site, 'getsitepackages') else []
-    usp = _site.getusersitepackages()
-    if usp:
-        paths.append(usp)
-    for sp in paths:
-        if os.path.isdir(sp) and os.path.exists(os.path.join(sp, "UnityPy")):
-            sys.path.insert(0, sp)
-            if importlib.util.find_spec("UnityPy") is not None:
-                return True
-    return False
+
+    if engine and getattr(sys, "frozen", False):
+        _, external_paths = _external_python()
+        return any(os.path.isdir(os.path.join(path, module)) for path in external_paths)
+    return importlib.util.find_spec(module) is not None
+
+
+def check_unitypy():
+    return _dependency_available("UnityPy")
+
 
 def install_unitypy():
-    """pip install UnityPy。返回 (成功, 信息)。"""
     return pip_install("UnityPy")
 
+
 def check_fasterwhisper():
-    """检测 faster-whisper 是否可用（听译功能用；同 UnityPy 的补找逻辑）。"""
-    import importlib.util
-    if importlib.util.find_spec("faster_whisper") is not None:
-        return True
-    import site as _site
-    paths = list(_site.getsitepackages()) if hasattr(_site, 'getsitepackages') else []
-    usp = _site.getusersitepackages()
-    if usp:
-        paths.append(usp)
-    for sp in paths:
-        if os.path.isdir(sp) and os.path.exists(os.path.join(sp, "faster_whisper")):
-            sys.path.insert(0, sp)
-            if importlib.util.find_spec("faster_whisper") is not None:
-                return True
-    return False
+    return _dependency_available("faster_whisper")
+
 
 def install_fasterwhisper():
-    """pip install faster-whisper。返回 (成功, 信息)。"""
     return pip_install("faster-whisper")
 
+
 def check_rapidocr():
-    """检测 rapidocr-onnxruntime 是否可用（漫画 OCR 用；含系统 site-packages 补找）。"""
-    import importlib.util
-    if importlib.util.find_spec("rapidocr_onnxruntime") is not None:
-        return True
-    import site as _site
-    paths = list(_site.getsitepackages()) if hasattr(_site, 'getsitepackages') else []
-    usp = _site.getusersitepackages()
-    if usp:
-        paths.append(usp)
-    for sp in paths:
-        if os.path.isdir(sp) and os.path.exists(os.path.join(sp, "rapidocr_onnxruntime")):
-            sys.path.insert(0, sp)
-            if importlib.util.find_spec("rapidocr_onnxruntime") is not None:
-                return True
-    return False
+    return _dependency_available("rapidocr_onnxruntime")
+
 
 def install_rapidocr():
-    """pip install rapidocr-onnxruntime。返回 (成功, 信息)。"""
     return pip_install("rapidocr-onnxruntime")
 
+
 def check_mangaocr():
-    """检测 manga-ocr（日漫专用识别增强）是否已安装。"""
-    import importlib.util
-    return importlib.util.find_spec("manga_ocr") is not None
+    return _dependency_available("manga_ocr")
+
 
 def install_mangaocr():
-    """pip install manga-ocr（含 torch，较大）。返回 (成功, 信息)。"""
     return pip_install("manga-ocr")
 
-def check_pillow():
-    """检测 Pillow 是否可用（背景图功能用，GUI 可选依赖）。"""
-    import importlib.util
-    return importlib.util.find_spec("PIL") is not None
+
+def check_pillow(*, engine=False):
+    return _dependency_available("PIL", engine=engine)
+
 
 def install_pillow():
-    """pip install Pillow。返回 (成功, 信息)。"""
     return pip_install("Pillow")
 
+
 def pip_install(pkg):
-    """pip install <pkg>。返回 (成功, 信息)。"""
+    """源码使用当前 Python 安装，打包版使用运行引擎的独立 Python。"""
     import subprocess
-    for cmd in ([sys.executable if not getattr(sys, 'frozen', False) else "python",
-                 "-m", "pip", "install", pkg],
-                ["pip", "install", pkg]):
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=300)
-            if r.returncode == 0:
-                return True, (r.stdout or "")[-200:]
-            last_err = (r.stderr or r.stdout or "pip failed")[-200:]
-        except FileNotFoundError:
-            last_err = "python/pip not found"
-        except Exception as e:
-            last_err = str(e)
-    return False, last_err
+
+    python = sys.executable
+    if getattr(sys, "frozen", False):
+        python, _ = _external_python()
+        if not python:
+            return False, "需要将 Python 3.10+ 添加到 PATH / Add Python 3.10+ to PATH."
+    try:
+        result = subprocess.run([python, "-m", "pip", "install", pkg], capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=300,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout or "pip failed")[-400:]
+    return True, (result.stdout or "")[-200:]
+
 
 def base_dir():
     """exe 旁边（PyInstaller 打包后 __file__ 在临时目录，须用 exe 自身位置）"""

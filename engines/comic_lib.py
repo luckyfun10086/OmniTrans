@@ -13,9 +13,8 @@ comic_extract.py 与 comic_apply.py 共用。
   （列从右到左），否则横排自动换行；字号二分收缩到放得下为止。
   输出非破坏性：文件夹 → 同级 <名>.<tl>/；CBZ → 同级 <名>.<tl>.cbz
 
-已知边界（v1 如实声明）：
-- OCR 用 PP-OCR 通用模型：横排/网页漫画效果好，日漫竖排原文的识别率有限
-  （译文竖排渲染不受影响）；高质量路线（manga-ocr/manga-image-translator 桥接）在路线图上
+已知边界：
+- RapidOCR 的通用模型可能漏读日文假名。可选 Manga OCR 会复读检测到的日文气泡。
 - 框外艺术字、特效字不在 OCR 结果里，不会被改动
 """
 import os, re, io, zipfile
@@ -52,7 +51,9 @@ def get_ocr():
     if _OCR is None:
         from rapidocr_onnxruntime import RapidOCR
         print("加载 OCR 引擎（rapidocr-onnxruntime）…")
-        _OCR = RapidOCR()
+        # 三个 ONNX 会话同时存在，限制线程可减少与 Manga OCR 并用时的内存压力。
+        threads = min(2, os.cpu_count() or 1)
+        _OCR = RapidOCR(intra_op_num_threads=threads, inter_op_num_threads=1)
     return _OCR
 
 # ---------------- manga-ocr 混合识别（日漫专用，可选） ----------------
@@ -72,19 +73,20 @@ def mocr_available():
     import importlib.util
     return importlib.util.find_spec("manga_ocr") is not None
 
-def hybrid_enabled():
-    """MT_COMIC_OCR=auto（默认，装了 manga-ocr 就用）/ manga / rapid"""
+def hybrid_enabled(source_language=None):
+    """显式使用 Manga OCR，或对可能是日文的输入自动启用。"""
     import mt_config
-    mode = mt_config.load_env().get("MT_COMIC_OCR", "auto").strip().lower()
-    if mode == "rapid":
-        return False
+    env = mt_config.load_env()
+    mode = env.get("MT_COMIC_OCR", "auto").strip().lower()
     if mode == "manga":
         return True
-    return mocr_available()
+    source = source_language if source_language is not None else env.get("MT_SL", "auto")
+    source = source.strip().lower().replace("_", "-").split("-")[0]
+    return mode != "rapid" and source in ("", "auto", "ja") and mocr_available()
 
 def enhance_with_mocr(clusters, target):
     """对每个气泡级簇：裁片 → manga-ocr 整体重识别（竖排可靠）。
-    target = 页路径或图片 bytes。识别为空则保留 rapidocr 行文本。"""
+    target = 页路径或图片 bytes。保留非日文候选框和空识别结果的原文。"""
     from PIL import Image
     if isinstance(target, bytes):
         img = Image.open(io.BytesIO(target)).convert("RGB")
@@ -92,17 +94,17 @@ def enhance_with_mocr(clusters, target):
         img = Image.open(target).convert("RGB")
     mocr = get_mocr()
     ex = 8
+    enhanced = []
     for r in clusters:
-        x1, y1, x2, y2 = r["box"]
-        crop = img.crop((max(0, x1 - ex), max(0, y1 - ex),
-                         min(img.width, x2 + ex), min(img.height, y2 + ex)))
-        try:
-            t = str(mocr(crop)).strip()
-        except Exception:
-            t = ""
-        if t and has_word(t):
-            r["text"] = t
-    return clusters
+        if has_japanese_candidate(r["text"]):
+            x1, y1, x2, y2 = r["box"]
+            crop = img.crop((max(0, x1 - ex), max(0, y1 - ex),
+                             min(img.width, x2 + ex), min(img.height, y2 + ex)))
+            text = str(mocr(crop) or "").strip()
+            if has_japanese_candidate(text):
+                r = {**r, "text": text}
+        enhanced.append(r)
+    return enhanced
 
 # ---------------- 白色气泡补扫（第三检测通道，仅混合模式） ----------------
 # 实测：部分对话气泡（深底/艺术字/跨列）对检测器完全隐形（多尺度多切法+负片均无效），
@@ -112,6 +114,10 @@ _JA_RE = re.compile(r"[ぁ-んァ-ヶ一-龯]")
 _HALLU = {"そういうことで、", "そういえば、", "そして、", "これは、", "しかし、",
           "ここで", "それは、", "さてさて、", "うん．．．", "いや．．．",
           "できて、そういう", "こういう", "これからの"}
+
+def has_japanese_candidate(text):
+    """假名或汉字可进入日语复读，避免把英文与数字交给日语识别模型。"""
+    return bool(_JA_RE.search(text))
 
 def find_bubbles(img):
     """白色连通域 → 气泡候选框（纯 numpy，无新依赖）。返回 [box,...]。"""
@@ -400,28 +406,20 @@ def page_bytes(pg, img):
     return buf.getvalue(), (".jpg" if fmt == "JPEG" else "." + fmt.lower())
 
 def border_color(img, box):
-    """区域边缘像素的中位色——气泡≈白，画面≈近似底色。"""
-    x1, y1, x2, y2 = [int(v) for v in box]
-    w, h = max(1, x2 - x1), max(1, y2 - y1)
-    x1c, y1c = max(0, x1 + min(2, w // 4)), max(0, y1 + min(2, h // 4))
-    x2c, y2c = min(img.width, x2 - min(2, w // 4)), min(img.height, y2 - min(2, h // 4))
+    """在文字框外取样，优先用亮色气泡底，避免把粗体笔画当成底色。"""
+    x1, y1, x2, y2 = box
+    x1c, y1c = max(0, x1 - 4), max(0, y1 - 4)
+    x2c, y2c = min(img.width - 1, x2 + 4), min(img.height - 1, y2 + 4)
     px = img.load()
-    rs, gs, bs = [], [], []
-    step = max(1, (x2c - x1c) // 24)
-    for x in range(x1c, x2c, step):
-        for y in (y1c, y2c - 1):
-            r, g, b = px[x, y][:3]
-            rs.append(r); gs.append(g); bs.append(b)
-    step = max(1, (y2c - y1c) // 24)
-    for y in range(y1c, y2c, step):
-        for x in (x1c, x2c - 1):
-            r, g, b = px[x, y][:3]
-            rs.append(r); gs.append(g); bs.append(b)
-    if not rs:
+    xstep = max(1, (x2c - x1c) // 24)
+    ystep = max(1, (y2c - y1c) // 24)
+    samples = [px[x, y][:3] for x in range(x1c, x2c + 1, xstep) for y in (y1c, y2c)]
+    samples += [px[x, y][:3] for y in range(y1c, y2c + 1, ystep) for x in (x1c, x2c)]
+    light = [rgb for rgb in samples if sum(rgb) >= 600]
+    pixels = light or samples
+    if not pixels:
         return (255, 255, 255)
-    rs.sort(); gs.sort(); bs.sort()
-    m = len(rs) // 2
-    return (rs[m], gs[m], bs[m])
+    return tuple(sorted(channel)[len(pixels) // 2] for channel in zip(*pixels))
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]")
 

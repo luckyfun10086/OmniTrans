@@ -8,6 +8,7 @@
 运行：python _test_aibatch.py
 """
 import io, sys, json, threading, os, tempfile, shutil, http.server, time
+from unittest.mock import patch
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -22,7 +23,6 @@ def check(name, cond, info=""):
     if not cond:
         FAILS.append(name)
 
-PORT = 18790
 requests_seen = []
 
 class AI(http.server.BaseHTTPRequestHandler):
@@ -60,29 +60,21 @@ class AI(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-srv = http.server.HTTPServer(("127.0.0.1", PORT), AI)
+srv = http.server.HTTPServer(("127.0.0.1", 0), AI)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-EP = f"http://127.0.0.1:{PORT}/v1/chat/completions"
+EP = f"http://127.0.0.1:{srv.server_port}/v1/chat/completions"
 
 def run_pipe(texts, ctx_default=True):
     tmp = tempfile.mkdtemp()
     src = os.path.join(tmp, "game_extracted.json")
     json.dump({k: "" for k in texts}, open(src, "w", encoding="utf-8"), ensure_ascii=False)
-    if not ctx_default:
-        mt_config.save_env({"MT_CONTEXT": "0"})
-    try:
+    config = {} if ctx_default else {"MT_CONTEXT": "0"}
+    with patch.object(mt_config, "load_env", return_value=config):
         pipe = mt_gui.Pipe(src, os.path.join(tmp, "w"), "en", "zh-CN", threading.Event(),
                            lambda s, d, t, n: None, lambda m: None,
                            endpoint=EP, api_key="k", api_type="openai", model="m")
         dst, ok, drop = pipe.run()
         return json.load(open(dst, encoding="utf-8")), pipe, tmp
-    finally:
-        if not ctx_default:
-            mt_config.save_env({"MT_CONTEXT": "1"})
-            # 清掉测试写入的 MT_CONTEXT 行
-            p = mt_config.env_path()
-            lines = [l for l in open(p, encoding="utf-8") if not l.startswith("MT_CONTEXT")]
-            open(p, "w", encoding="utf-8", newline="\n").writelines(lines)
 
 # ---------- 1+2+4 批量主路径 + 上下文 + 记号 ----------
 AI.mode = "batch"
@@ -153,7 +145,7 @@ class SK(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-srv2 = http.server.HTTPServer(("127.0.0.1", PORT + 1), SK)
+srv2 = http.server.HTTPServer(("127.0.0.1", 0), SK)
 threading.Thread(target=srv2.serve_forever, daemon=True).start()
 tmp = tempfile.mkdtemp()
 src = os.path.join(tmp, "f.json")
@@ -161,7 +153,7 @@ json.dump({"hello": "", "BLOCKSKIP bad": "", "world": ""}, open(src, "w", encodi
           ensure_ascii=False)
 pipe = mt_gui.Pipe(src, os.path.join(tmp, "w"), "en", "zh-CN", threading.Event(),
                    lambda s, d, t, n: None, lambda m: None,
-                   endpoint=f"http://127.0.0.1:{PORT+1}/v1/chat/completions",
+                   endpoint=f"http://127.0.0.1:{srv2.server_port}/v1/chat/completions",
                    api_key="k", api_type="openai", model="m", fallback=False)
 dst, ok, drop = pipe.run()
 out = json.load(open(dst, encoding="utf-8"))

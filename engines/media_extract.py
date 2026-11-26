@@ -9,10 +9,11 @@ r"""
 - 模型本地运行（CPU int8），不上传任何音频；首跑自动下载（small ≈ 244MB）
 - .env 可调：MT_ASR_MODEL=tiny|base|small|medium|large-v3（默认 small）
 - 国内下载慢可设系统环境变量 HF_ENDPOINT=https://hf-mirror.com
-- MT_SL 设了具体语言（非 auto）时按它听译，否则逐文件自动检测
+- --source-language 可指定听译语言。省略时读取 .env 的 MT_SL，auto 表示逐文件检测
+- 指定日语时扩大语音活动检测的边缘保留长度，以保留轻读助词所需的上下文
 
 用法：
-    python media_extract.py <目录或单个媒体文件>
+    python media_extract.py <目录或单个媒体文件> [--source-language ja]
 依赖：
     pip install faster-whisper        （GUI 拖入时会弹窗自动安装）
 """
@@ -48,13 +49,18 @@ def fmt_ts(sec):
     s, ms = divmod(ms, 1000)
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
-def transcribe_to_srt(path, out_srt):
+def transcribe_to_srt(path, out_srt, *, source_language=None):
     """听译单个媒体 → 写 UTF-8 SRT（CRLF）。返回 (条数, 语言)。"""
     model = get_model()
     kwargs = {"vad_filter": True}
-    sl = mt_config.load_env().get("MT_SL", "auto").strip()
-    if sl and sl.lower() != "auto":
+    if source_language is None:
+        source_language = mt_config.load_env().get("MT_SL", "auto")
+    sl = source_language.strip().lower().replace("_", "-").split("-", 1)[0]
+    if sl and sl != "auto":
         kwargs["language"] = sl
+    if sl == "ja":
+        # 比默认的 400 ms 多留一点句缘音频，避免在日语短停顿附近丢掉轻读音节。
+        kwargs["vad_parameters"] = {"speech_pad_ms": 750}
     segments, info = model.transcribe(path, **kwargs)
     if getattr(info, "duration", 0):
         print(f"  ~ {os.path.basename(path)}: {info.language}"
@@ -87,11 +93,17 @@ def collect_media(path):
     return out
 
 def main():
+    import argparse
+
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    path = sys.argv[1] if len(sys.argv) > 1 else "."
+    parser = argparse.ArgumentParser(description="Transcribe media audio to SRT / 音视频听译")
+    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("--source-language", help="Source language code, or auto")
+    args = parser.parse_args()
+    path = args.path
     files = collect_media(path)
     if not files:
         raise SystemExit("未找到音视频文件（支持 " + "/".join(VIDEO_EXTS[:6]) + " 等）。"
@@ -103,7 +115,7 @@ def main():
             print(f"  = {os.path.basename(f)} 已有字幕 {os.path.basename(srt)}，直接复用")
             continue
         try:
-            n, lang = transcribe_to_srt(f, srt)
+            n, lang = transcribe_to_srt(f, srt, source_language=args.source_language)
             nasr += 1
             print(f"  + {os.path.basename(f)} → {os.path.basename(srt)}（{n} 条，{lang}）")
         except ImportError:

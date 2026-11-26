@@ -6,15 +6,9 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "engines"))
 
 import io, sys, json, threading, os, tempfile, shutil, http.server, urllib.parse
+from unittest.mock import patch
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 import mt_gui, mt_config
-
-# 1) .env 读写回路
-mt_config.save_env({'MT_ENDPOINT': 'http://127.0.0.1:18777/t?sl={sl}&tl={tl}&q={q}',
-                    'MT_API_KEY': 'sk-test-123', 'MT_API_HEADER': 'X-Api-Key'})
-env = mt_config.load_env()
-assert env['MT_API_KEY'] == 'sk-test-123' and env['MT_API_HEADER'] == 'X-Api-Key', env
-print('env roundtrip OK')
 
 # 2) 模拟自定义接口：校验密钥头 + DeepL 风格响应
 class H(http.server.BaseHTTPRequestHandler):
@@ -30,8 +24,17 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-srv = http.server.HTTPServer(('127.0.0.1', 18777), H)
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+# 1) .env 读写回路
+with tempfile.TemporaryDirectory() as settings, patch.object(mt_config, 'base_dir', return_value=settings):
+    endpoint = f'http://127.0.0.1:{srv.server_port}/t?sl={{sl}}&tl={{tl}}&q={{q}}'
+    mt_config.save_env({'MT_ENDPOINT': endpoint,
+                        'MT_API_KEY': 'sk-test-123', 'MT_API_HEADER': 'X-Api-Key'})
+    env = mt_config.load_env()
+    assert env['MT_API_KEY'] == 'sk-test-123' and env['MT_API_HEADER'] == 'X-Api-Key', env
+print('env roundtrip OK')
 
 tmp = tempfile.mkdtemp()
 src = os.path.join(tmp, 'ManualTransFile.json')
@@ -51,7 +54,6 @@ assert ok == 2 and drop == 0
 assert '\\c[2]code' in out['with \\c[2]code\nline2'] and '\n' in out['with \\c[2]code\nline2']
 srv.shutdown()
 shutil.rmtree(tmp)
-os.remove(os.path.join(ROOT, '.env'))
 
 # 3) AI 翻译（OpenAI 兼容）：模拟 chat/completions，校验 POST 体/鉴权/模型/记号
 class AI(http.server.BaseHTTPRequestHandler):
@@ -73,7 +75,7 @@ class AI(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-srv2 = http.server.HTTPServer(('127.0.0.1', 18778), AI)
+srv2 = http.server.HTTPServer(('127.0.0.1', 0), AI)
 threading.Thread(target=srv2.serve_forever, daemon=True).start()
 
 tmp = tempfile.mkdtemp()
@@ -82,7 +84,7 @@ json.dump({'AI test with \\c[2]code\\nline2': ''},
           open(src, 'w', encoding='utf-8'), ensure_ascii=False)
 pipe = mt_gui.Pipe(src, os.path.join(tmp, 'work'), 'en', 'zh-CN', threading.Event(),
                    lambda s, d, t, n: None, lambda m: None,
-                   endpoint='http://127.0.0.1:18778/v1/chat/completions',
+                   endpoint=f'http://127.0.0.1:{srv2.server_port}/v1/chat/completions',
                    api_key='sk-ai-456', api_header='Authorization',
                    api_type='openai', model='deepseek-chat')
 dst, ok, drop = pipe.run()
@@ -117,9 +119,9 @@ class ERR(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-srv3 = http.server.HTTPServer(('127.0.0.1', 18779), ERR)
+srv3 = http.server.HTTPServer(('127.0.0.1', 0), ERR)
 threading.Thread(target=srv3.serve_forever, daemon=True).start()
-EP = 'http://127.0.0.1:18779/v1/chat/completions'
+EP = f'http://127.0.0.1:{srv3.server_port}/v1/chat/completions'
 
 # 4a) 敏感词：单条跳过，整体继续
 tmp = tempfile.mkdtemp()
@@ -169,7 +171,7 @@ class FB(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-srv4 = http.server.HTTPServer(('127.0.0.1', 18780), FB)
+srv4 = http.server.HTTPServer(('127.0.0.1', 0), FB)
 threading.Thread(target=srv4.serve_forever, daemon=True).start()
 
 tmp = tempfile.mkdtemp()
@@ -179,7 +181,7 @@ json.dump({'hello world': '', 'BLOCKSKIP sensitive line': ''},
 pipe = mt_gui.Pipe(src, os.path.join(tmp, 'w'), 'en', 'zh-CN', threading.Event(),
                    lambda s, d, t, n: None, lambda m: None,
                    endpoint=EP, api_key='k', api_type='openai', model='m',
-                   fallback_endpoint='http://127.0.0.1:18780/t?q={q}')
+                   fallback_endpoint=f'http://127.0.0.1:{srv4.server_port}/t?q={{q}}')
 dst, ok, drop = pipe.run()
 out = json.load(open(dst, encoding='utf-8'))
 assert out['BLOCKSKIP sensitive line'].startswith('【兜底】'), out['BLOCKSKIP sensitive line']

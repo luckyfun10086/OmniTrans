@@ -4,20 +4,21 @@
 真实用户旅程逐一点击：
   拖入游戏(识别) → ②提取 → ③开始翻译(本地 mock 端点) → 完成入馆
   → ✏️微调页: 加载→搜索→双击编辑→保存 → 📚图书馆选中/打开
-  → 📤导出 MTool json → ☀/🌙 与 中/EN 按钮点击往返
-点击均为 event_generate 注入（与真实点击走同一绑定链），messagebox 自动应答。
+  → 回写游戏补丁 → 导出 MTool JSON，并验证语言/主题切换。
+按钮用 invoke 执行命令，树表双击走 Tk 事件绑定，消息框自动应答。
 运行：python tests/_test_gui_click.py
 """
-import os, sys, io, json, time, glob, shutil, tempfile, threading, http.server, urllib.parse
+import os, sys, json, time, shutil, tempfile, threading, http.server, urllib.parse
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ENG = os.path.join(ROOT, "engines")
 sys.path.insert(0, ROOT)
-sys.path.insert(0, ENG)
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 import mt_config, mt_gui
-import krkr_xp3 as X
+from engines import krkr_xp3 as X
 from tkinterdnd2 import TkinterDnD
 
 FAILS = []
@@ -39,22 +40,25 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-PORT = 18793
-srv = http.server.HTTPServer(("127.0.0.1", PORT), H)
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+PORT = srv.server_port
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-# ---------- 迷你 Kirikiri 游戏 ----------
-game = tempfile.mkdtemp(prefix="click_g_")
-KS = "【アリス】「こんにちは、先輩」\r\nただのテキスト行です。"
-with open(os.path.join(game, "data.xp3"), "wb") as f:
-    X.write_xp3(f, [("scenario/main.ks", KS.encode("cp932"), 0)])
+# ---------- 隔离配置、译文和引擎脚本 ----------
+workspace = tempfile.TemporaryDirectory(prefix="automt-click-")
+storage = Path(workspace.name)
+shutil.copytree(ENG, storage / "engines", ignore=shutil.ignore_patterns("__pycache__"))
+base_dir_patch = patch.object(mt_config, "base_dir", return_value=str(storage))
+base_dir_patch.start()
 
-# ---------- 环境清洁 ----------
-lib = os.path.join(mt_config.base_dir(), "library.json")
-if os.path.exists(lib):
-    os.remove(lib)
-for f in glob.glob(os.path.join(mt_config.base_dir(), "click_g_*")):
-    os.remove(f)
+# ---------- 迷你 Kirikiri 游戏 ----------
+game = storage / "Kirikiri fixture"
+game.mkdir()
+KS = "【アリス】「こんにちは、先輩」\r\nただのテキスト行です。"
+original = game / "data.xp3"
+with original.open("wb") as f:
+    X.write_xp3(f, [("scenario/main.ks", KS.encode("cp932"), 0)])
+original_bytes = original.read_bytes()
 
 # messagebox 自动应答（记录问题便于断言）
 answers = {"yesno": True, "infos": []}
@@ -68,7 +72,7 @@ mt_gui.os.startfile = lambda p: startfile_calls.append(p)
 root = TkinterDnD.Tk()
 app = mt_gui.App(root)
 
-def click(w, name=""):
+def click(w):
     """模拟点击。Button 类用 invoke()（tkinter 标准程序化点击，
     与真实点击执行同一 command 路径）；其余控件注入 press+release 事件。"""
     root.update_idletasks()
@@ -101,7 +105,7 @@ def pump(sec, cond=None):
         time.sleep(0.03)
         if cond and cond():
             return True
-    return bool(cond) if cond else True
+    return bool(cond()) if cond else True
 
 logs = []
 app.log = lambda m: logs.append(m)
@@ -109,7 +113,7 @@ app.log = lambda m: logs.append(m)
 # ========== 1) 主题 / 语言 按钮：真实点击往返 ==========
 t0 = app.theme
 click(app.theme_btn)
-check("点击 ☀/🌙 切换主题", app.theme != t0 and app.theme_btn["text"] != app._theme_btn_text if False else app.theme != t0)
+check("点击主题按钮切换主题", app.theme != t0)
 click(app.theme_btn)
 check("再点切回", app.theme == t0)
 l0 = app.lang
@@ -119,9 +123,9 @@ click(app.lang_btn)
 check("再点切回", app.lang == l0)
 
 # ========== 2) 拖入游戏（自动应答"是"）→ 提取 ==========
-app.on_drop(game)
-check("引擎识别为 Kirikiri", app.game_engine == "kirikiri")
+app.on_drop(str(game))
 pump(30, lambda: app.src_file is not None)
+check("引擎识别为 Kirikiri", app.game_engine == "kirikiri")
 check("② 提取完成并加载", bool(app.src_file) and os.path.exists(app.src_file))
 check("③ 按钮亮起", str(app.g_translate_btn["state"]) == "normal")
 
@@ -176,8 +180,6 @@ if dlg:
     click(save_btn)
     pump(2)
     check("保存此条后对话框关闭", not dlg.winfo_exists())
-    idx0 = int(first[1:])
-    print(f"  [diag] dirty={app.review_dirty} data[{idx0}]={app.review_data[idx0]!r}")
     check("修改计数生效", app.review_dirty >= 1)
     # 保存修改（showinfo 已被接管）
     click(app.rv_save_btn)
@@ -197,10 +199,27 @@ click(app.lib_open_out_btn)
 check("打开译文（startfile 被调）", len(startfile_calls) == 1
       and os.path.isdir(startfile_calls[0]), str(startfile_calls))
 
-# ========== 6) 📤 导出 MTool ==========
+# ========== 6) 回写当前已微调译文 ==========
+other = storage / "wrong_game_translated.json"
+other.write_text(json.dumps(dict.fromkeys(out, "UNRELATED")), encoding="utf-8")
+app.nav_buttons[1].invoke()
+answers["yesno"] = True
+click(app.apply_btn)
+pump(10, lambda: app.task is None)
+patch_files = sorted(game.glob("patch*.xp3"))
+check("游戏目录生成非破坏性补丁", len(patch_files) == 1 and original.read_bytes() == original_bytes)
+if patch_files:
+    with patch_files[0].open("rb") as stream:
+        entry, = X.parse_index(stream)
+        raw = X.read_entry_data(stream, entry)
+    body = raw.decode("utf-16") if raw.startswith(b"\xff\xfe") else raw.decode("cp932")
+    check("补丁使用当前已微调译文", "【手改】译文" in body and "UNRELATED" not in body)
+check("图书馆记录已回写状态", app.library["games"][0]["applied"])
+
+# ========== 7) 导出 MTool ==========
 answers["infos"].clear()
 click(app.mtool_btn)
-pump(10, lambda: any("已导出" in i for i in answers["infos"]))
+pump(10, lambda: app.task is None)
 mt = os.path.join(game, "ManualTransFile.json")
 check("游戏目录生成 ManualTransFile.json", os.path.exists(mt))
 if os.path.exists(mt):
@@ -210,13 +229,9 @@ if os.path.exists(mt):
 # ========== 清理 ==========
 root.destroy()
 srv.shutdown()
-shutil.rmtree(game, ignore_errors=True)
-for f in glob.glob(os.path.join(mt_config.base_dir(), "click_g_*")):
-    os.remove(f)
-shutil.rmtree(os.path.join(mt_config.base_dir(), "wolf_work"), ignore_errors=True)
-shutil.rmtree(os.path.join(mt_config.base_dir(), "mt_work"), ignore_errors=True)
-if os.path.exists(lib):
-    os.remove(lib)
+srv.server_close()
+base_dir_patch.stop()
+workspace.cleanup()
 
 print()
 if FAILS:

@@ -8,7 +8,7 @@ r"""
 - 页码/区域框存 sidecar（<名>_comic.json），回写由 comic_apply.py 负责
 
 用法：
-    python comic_extract.py <漫画文件夹或 .cbz 文件>
+    python comic_extract.py <漫画文件夹或 .cbz 文件> [--source-language ja]
 依赖：
     pip install rapidocr-onnxruntime     （GUI 拖入时会弹窗自动安装）
 """
@@ -17,6 +17,7 @@ _ENG = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_ENG))    # 项目根：mt_config 等
 sys.path.insert(0, _ENG)                     # 引擎同目录：comic_lib 等
 import json
+import argparse
 import mt_config
 import comic_lib as lib
 
@@ -28,26 +29,29 @@ def page_target(pg):
             return z.read(pg["ref"])
     return pg["ref"]
 
-def extract(path):
+def extract(path, source_language=None):
     """逐页 OCR → 气泡级聚类 → (扁平字典, sidecar pages)。"""
     pages = lib.collect_pages(path)
     out, side_pages = {}, []
+    use_manga = lib.hybrid_enabled(source_language)
     for i, pg in enumerate(pages, 1):
         try:
             target = page_target(pg)
             lines = [r for r in lib.ocr_regions(target)
                      if lib.has_word(r["text"])]
             regions = lib.cluster_regions(lines)    # 行级 → 气泡级（合并竖排列）
-            if lib.hybrid_enabled():
-                if regions:
-                    try:
-                        regions = lib.enhance_with_mocr(regions, target)
-                    except ImportError:
-                        print("  ! manga-ocr 未安装，回退 rapidocr 识别文本")
-                try:                         # 第三通道：检测器盲区里的白色气泡
-                    regions += lib.find_text_bubbles(target, regions)
+            if use_manga and (not regions or any(lib.has_japanese_candidate(r["text"]) for r in regions)):
+                try:
+                    regions = lib.enhance_with_mocr(regions, target)
                 except Exception as e:
-                    print(f"  ! 气泡补扫失败（不影响主流程）: {e}")
+                    use_manga = False
+                    print(f"  ! Manga OCR 不可用，本次继续使用 RapidOCR，"
+                          f"日文识别结果请校对 / Review Japanese OCR output: {e}")
+                else:
+                    try:                     # 第三通道：检测器盲区里的白色气泡
+                        regions += lib.find_text_bubbles(target, regions)
+                    except Exception as e:
+                        print(f"  ! 气泡补扫失败（不影响主流程）: {e}")
             for r in regions:
                 r["text"] = lib.clean_source(r["text"])   # 省略号归一（也提升去重）
             # 残片过滤：单字/半音节碎片（催/っ/ク/V/口…）是检测碎角料，
@@ -75,13 +79,19 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    path = sys.argv[1] if len(sys.argv) > 1 else "."
+    parser = argparse.ArgumentParser(description="提取漫画页中的文本 / Extract text from comic pages")
+    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("--source-language", help="源语种代码 / Source language code, e.g. ja")
+    args = parser.parse_args()
+    path = args.path
     pages = lib.collect_pages(path)
     if not pages:
         raise SystemExit("未找到漫画页（支持图片文件夹或 .cbz/.zip 档案）。")
     base = (os.path.splitext(os.path.basename(path))[0] if os.path.isfile(path)
             else (os.path.basename(os.path.normpath(path)) or "comic"))
-    out, side_pages = extract(path)
+    out, side_pages = extract(path, args.source_language)
+    if not side_pages:
+        raise SystemExit("所有漫画页 OCR 均失败，请查看上方日志 / OCR failed on all pages")
     dst = os.path.join(mt_config.base_dir(), f"{base}_extracted.json")
     side = os.path.join(mt_config.base_dir(), f"{base}_comic.json")
     json.dump(out, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)

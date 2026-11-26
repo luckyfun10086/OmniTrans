@@ -6,6 +6,9 @@
 运行：python tests/_test_comic.py
 """
 import os, sys, io, json, zipfile, hashlib, importlib.util, tempfile, shutil
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -70,6 +73,17 @@ class FakeOCR:
 
 ce.lib._OCR = FakeOCR()      # 注入 comic_extract 实际使用的 comic_lib 实例，不 import rapidocr
 
+# ---------- 单元：限制 ONNX 会话线程，并复用实例 ----------
+rapid = Mock(return_value=FakeOCR())
+with patch.object(ce.lib, "_OCR", None), patch.dict(sys.modules, {
+    "rapidocr_onnxruntime": SimpleNamespace(RapidOCR=rapid),
+}):
+    assert ce.lib.get_ocr() is ce.lib.get_ocr()
+assert rapid.call_count == 1
+assert rapid.call_args.kwargs["intra_op_num_threads"] in (1, 2)
+assert rapid.call_args.kwargs["inter_op_num_threads"] == 1
+print("识别线程 ✓  RapidOCR 使用受限线程与进程内缓存")
+
 # ---------- 单元：分块检测触发（高分页 1 整页 + 2 竖切，小图只跑整页） ----------
 calls = {"n": 0}
 class CountOCR(FakeOCR):
@@ -118,6 +132,25 @@ assert cl.verify_blob(MocrSeq(["そういうことで、", "そして、"]), syn
 assert cl.verify_blob(MocrSeq(["本日は晴天なり", "ぜんぜん違う"]), synth, bb) is None  # 双读不一致
 print("气泡补扫 ✓  白色连通域命中 / 双读一致收 / 幻觉·不一致拒")
 
+# ---------- 单元：日文复读补回假名，保留框坐标及非日文内容 ----------
+mixed_regions = [{"box": [20, 20, 320, 70], "text": "書館会"},
+                 {"box": [20, 120, 320, 170], "text": "ROOM 3"}]
+mocr = Mock(return_value="図書館で会いましょう")
+with patch.object(cl, "get_mocr", return_value=mocr):
+    enhanced = cl.enhance_with_mocr(mixed_regions, p1_bytes)
+assert enhanced == [{"box": mixed_regions[0]["box"], "text": "図書館で会いましょう"}, mixed_regions[1]]
+assert mocr.call_count == 1
+assert mixed_regions[0]["text"] == "書館会"
+with patch.object(cl, "mocr_available", return_value=True):
+    with patch.object(mt_config, "load_env", return_value={"MT_SL": "ja"}):
+        assert cl.hybrid_enabled()
+    with patch.object(mt_config, "load_env", return_value={"MT_SL": "en"}):
+        assert not cl.hybrid_enabled()
+        assert cl.hybrid_enabled("ja-JP")
+    with patch.object(mt_config, "load_env", return_value={"MT_SL": "ja", "MT_COMIC_OCR": "rapid"}):
+        assert not cl.hybrid_enabled()
+print("日文复读 ✓  补回假名，保留位置与非日文文字")
+
 # ---------- ① 单元：聚类规则 ----------
 two_cols = cl.cluster_regions([{"box": [300, 100, 350, 500], "text": "左列"},
                                {"box": [365, 100, 415, 500], "text": "右列"}])
@@ -150,6 +183,17 @@ assert cl.clean_target(mt_config.repair_value("['「测试」', 'zh-CN']")) == "
 print("文本清洗 ✓  省略号归一 / 引号句读剥除 / 语气符保留 / 污染值修复")
 
 # ---------- 单元：竖排渲染不越框 ----------
+paper = (245, 239, 228)
+bold = Image.new("RGB", (240, 128), paper)
+bold_draw = ImageDraw.Draw(bold)
+bold_box = (24, 36, 215, 88)
+bold_draw.rectangle(bold_box, outline=(12, 30, 40), width=5)
+assert cl.is_bubble_area(bold, bold_box)
+assert cl.border_color(bold, bold_box) == paper
+assert cl.draw_region(bold_draw, bold, bold_box, "图书馆见", "zh")
+assert bold.getpixel((28, 40)) == paper
+print("嵌字底色 ✓  紧贴粗体文字的 OCR 框保持浅色纸底")
+
 img = Image.new("RGB", (600, 600), (255, 255, 255))
 d = ImageDraw.Draw(img)
 box = (100, 50, 180, 550)      # 窄高框
@@ -178,8 +222,33 @@ _old_base, _old_env = mt_config.base_dir, mt_config.load_env
 mt_config.base_dir = lambda: tmp
 mt_config.load_env = lambda: {"MT_TL": "zh-CN", "MT_SL": "auto", "MT_COMIC_OCR": "rapid"}
 try:
+    # 模拟可选模型已安装但 Windows DLL 无法载入，之后的页也应保留通用 OCR 结果。
+    log = io.StringIO()
+    with patch.object(ce.lib, "hybrid_enabled", return_value=True), \
+         patch.object(ce.lib, "get_mocr", side_effect=OSError("无法加载 DLL")) as load_model, \
+         redirect_stdout(log):
+        fallback, pages = ce.extract(comic)
+    assert len(pages) == 3
+    assert set(fallback) == {"Hello there.", "Goodbye.", "縦書きテスト", "右列左列"}
+    assert load_model.call_count == 1
+    assert log.getvalue().count("本次继续使用 RapidOCR") == 1
+    print("模型降级 ✓  Manga OCR 加载失败只提示一次，保留所有 RapidOCR 页面")
+
     sys.argv = ["comic_extract.py", comic]
-    ce.main()
+    with patch.object(ce.lib, "ocr_regions", side_effect=RuntimeError("ONNX 内存不足")):
+        try:
+            ce.main()
+        except SystemExit as exc:
+            assert "所有漫画页 OCR 均失败" in str(exc)
+        else:
+            raise AssertionError("全部 OCR 失败时不应生成空提取结果")
+    assert not os.path.exists(os.path.join(tmp, "MyComic_extracted.json"))
+    print("页面错误 ✓  全部 OCR 失败时提示错误且不生成空提取结果")
+
+    with patch.object(ce.lib, "hybrid_enabled", wraps=ce.lib.hybrid_enabled) as select_ocr:
+        sys.argv += ["--source-language", "ja"]
+        ce.main()
+        select_ocr.assert_called_once_with("ja")
     out = json.load(open(os.path.join(tmp, "MyComic_extracted.json"), encoding="utf-8"))
     assert set(out) == {"Hello there.", "Goodbye.", "縦書きテスト", "右列左列"}, set(out)
     side = json.load(open(os.path.join(tmp, "MyComic_comic.json"), encoding="utf-8"))

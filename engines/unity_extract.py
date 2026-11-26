@@ -41,11 +41,12 @@ def find_data_dir(game):
 def target_files(data_dir):
     out = []
     for f in sorted(os.listdir(data_dir)):
+        if f.endswith((".resS", ".automt.bak", ".automt.tmp")):
+            continue
         p = os.path.join(data_dir, f)
         if os.path.isfile(p) and (f.endswith(".assets") or f.startswith("level")
                                   or f == "globalgamemanagers" or f == "resources.assets"):
-            if not f.endswith(".resS"):
-                out.append(p)
+            out.append(p)
     out += sorted(glob.glob(os.path.join(data_dir, "StreamingAssets", "**", "*.bundle"),
                             recursive=True))
     return out

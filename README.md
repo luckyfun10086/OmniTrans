@@ -31,7 +31,7 @@ suites cover every engine end-to-end.
 Grab `OmniTrans.exe` from the [**Releases**](https://github.com/luckyfun10086/OmniTrans/releases)
 page — a standalone Windows binary (~11 MB), no Python required. v2.0.0 ships
 11-format support (8 game engines + subtitles + video/audio transcription +
-comics), the 3-tab GUI and dark mode. Everything (`.env`, `names.txt`,
+comics), a desktop GUI and dark mode. Everything (`.env`, `names.txt`,
 `mt_work/`) is created next to the exe.
 
 > **Quality & fair use**: the built-in free endpoint delivers basic machine-translation
@@ -40,57 +40,42 @@ comics), the 3-tab GUI and dark mode. Everything (`.env`, `names.txt`,
 > and may change or rate-limit at any time; if it ever does, the tool keeps working with
 > any custom endpoint. Translate only content you have the right to use.
 
-## GUI (recommended) — three functional zones
+## Desktop workbench
 
-The window is organized into tabs:
+Run `python mt_gui.py`. The sidebar opens five pages.
 
-1. **⚡ Quick Translate** — drag & drop an MTool-exported JSON (or anything
-   `_extracted.json`), pick **source → target language**, click **Start**:
-   live progress bar ① Clean & mask → ② Translate (speed + ETA) →
-   ③ Validate & apply
-2. **🎮 Game Localization** — drop a **game folder / EXE** anywhere in the
-   window: the engine is auto-detected (badge shown), then a guided flow:
-   ② Extract text → ③ Translate → ④ Apply to game. A live table lists every
-   supported engine (and detected-but-unsupported ones with guidance)
-3. **⚙ Settings** — translation API configuration + custom background
-   image for the drop card (needs Pillow, auto-install prompt; `MT_BG`)
-4. **📚 Library** — local record of every translated game (auto-registered
-   on completion, marked when applied)
-5. **✏️ Review** — search & hand-fix translations after a run, before
-   applying them to the game
+1. **Quick Translate** opens MTool or engine-exported JSON by drag and drop or through **Choose file**. Set the source and target languages, then select **Start**.
+2. **Game Localization** detects the format of a dropped or selected game folder, EXE, subtitle, media file or comic. Extract text, translate it, then apply the current output, choose an existing translation or export MTool JSON.
+3. **Settings** holds translation API settings and the optional drop-area background image. Background images use Pillow.
+4. **Library** records completed translations and shows their import status. Open the game or output folder from here.
+5. **Review** searches originals and translations. Double-click a row or press Enter to edit it, then save the changes to the translation file.
 
-A **dark / light theme** toggle (☀/🌙, top-right) is persisted to `.env`
-(`MT_THEME`); dark is the default. After translation finishes, OmniTrans prompts
-to apply the result to the game and switches back to the Game tab. Cancel
-anytime — progress is resumable.
+The activity panel shows progress and logs across all five pages. You can cancel and resume a translation. When a game translation finishes, OmniTrans offers to apply it. The sidebar saves language and theme preferences in `.env`. The first launch uses the light theme.
 
-> Drag & drop inside the packaged exe works out of the box. Running from source:
-> `pip install tkinterdnd2` (drag & drop; falls back to a file picker without it)
-> and optionally `pip install sv-ttk` (modern Win11-style theming; without it a
-> classic theme is used).
+Use Ctrl+1 through Ctrl+5 to switch pages, Ctrl+O to choose a file and Ctrl+Shift+O to choose a folder. Install `tkinterdnd2` to enable drag and drop when running from source.
 >
 > Rebuild the exe (engine scripts are bundled as data files — don't drop
 > the `--add-data` entries):
-```
-pip install pyinstaller
-pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 
-  --collect-all sv_ttk 
-  --add-data "engines/rpg_extract.py;engines/" --add-data "engines/rpg_apply.py;engines/" 
-  --add-data "engines/rva_extract.py;engines/" --add-data "engines/rva_apply.py;engines/" 
-  --add-data "engines/rvdata.py;engines/" 
-  --add-data "engines/srpg_extract.py;engines/" --add-data "engines/srpg_apply.py;engines/" 
-  --add-data "engines/krkr_extract.py;engines/" --add-data "engines/krkr_apply.py;engines/" 
-  --add-data "engines/krkr_xp3.py;engines/" 
-  --add-data "engines/renpy_extract.py;engines/" --add-data "engines/renpy_apply.py;engines/" 
-  --add-data "engines/renpy_rpyc.py;engines/" 
-  --add-data "engines/tyrano_extract.py;engines/" --add-data "engines/tyrano_apply.py;engines/" 
-  --add-data "engines/unity_extract.py;engines/" --add-data "engines/unity_apply.py;engines/"
-  --add-data "engines/wolf_extract.py;engines/" --add-data "engines/wolf_apply.py;engines/"
-  --add-data "engines/ain_extract.py;engines/" --add-data "engines/ain_apply.py;engines/"
-  --add-data "engines/subtitle_extract.py;engines/" --add-data "engines/subtitle_apply.py;engines/"
-  --add-data "engines/subtitle_lib.py;engines/"
-  --add-data "engines/media_extract.py;engines/"
-  --add-data "engines/comic_extract.py;engines/" --add-data "engines/comic_apply.py;engines/" --add-data "engines/comic_lib.py;engines/"
+```powershell
+pip install pyinstaller tkinterdnd2
+pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 `
+  --add-data "mt_config.py;." `
+  --add-data "engines/rpg_extract.py;engines/" --add-data "engines/rpg_apply.py;engines/" `
+  --add-data "engines/rva_extract.py;engines/" --add-data "engines/rva_apply.py;engines/" `
+  --add-data "engines/rvdata.py;engines/" `
+  --add-data "engines/srpg_extract.py;engines/" --add-data "engines/srpg_apply.py;engines/" `
+  --add-data "engines/krkr_extract.py;engines/" --add-data "engines/krkr_apply.py;engines/" `
+  --add-data "engines/krkr_xp3.py;engines/" `
+  --add-data "engines/renpy_extract.py;engines/" --add-data "engines/renpy_apply.py;engines/" `
+  --add-data "engines/renpy_rpyc.py;engines/" `
+  --add-data "engines/tyrano_extract.py;engines/" --add-data "engines/tyrano_apply.py;engines/" `
+  --add-data "engines/unity_extract.py;engines/" --add-data "engines/unity_apply.py;engines/" `
+  --add-data "engines/wolf_extract.py;engines/" --add-data "engines/wolf_apply.py;engines/" `
+  --add-data "engines/ain_extract.py;engines/" --add-data "engines/ain_apply.py;engines/" `
+  --add-data "engines/subtitle_extract.py;engines/" --add-data "engines/subtitle_apply.py;engines/" `
+  --add-data "engines/subtitle_lib.py;engines/" `
+  --add-data "engines/media_extract.py;engines/" `
+  --add-data "engines/comic_extract.py;engines/" --add-data "engines/comic_apply.py;engines/" --add-data "engines/comic_lib.py;engines/" `
   --add-data "engines/mtool_export.py;engines/" mt_gui.py
 ```
 
@@ -379,18 +364,19 @@ partial translations are safe to apply. Pass `--bi` for bilingual subtitles
 
 ### Video / audio without subtitles (local Whisper transcription)
 
-Drop a folder of videos (or audio) — recognized as the *Video/Audio* engine.
+Drop a media file or a folder of media to open the *Video/Audio* engine.
 Each file is transcribed **locally** with [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
 (CPU, int8 — audio never leaves the machine) into a same-name `.srt`, which
 then flows through the subtitle pipeline above. Files that already have a
 same-name `.srt` are reused as-is. Progress streams live into the GUI log.
 
-- Dependency: `pip install faster-whisper` (~150 MB; the GUI offers to install
-  it on first use, same as UnityPy)
+- The packaged app runs transcription and comic OCR with Python 3.10+ on PATH.
+  The GUI offers to install `faster-whisper` (~150 MB) on first use.
 - Model: downloaded automatically on first transcription and cached
   (`small` ≈ 244 MB by default); pick `tiny`…`large-v3` via `MT_ASR_MODEL` in
   `.env`. Slow HuggingFace downloads? Set `HF_ENDPOINT=https://hf-mirror.com`
-- Source language is auto-detected per file (or forced via `MT_SL`)
+- Choose the speech language on the Game Localization page. Selecting Japanese keeps slightly more audio around short pauses. For CLI use, run `python engines/media_extract.py "video.mp4" --source-language ja`. Without the flag, the CLI reads `MT_SL` from `.env` and defaults to automatic detection.
+- To transcribe again, copy the media to a folder without a matching `.srt` and extract it there. The desktop app outputs separate subtitles.
 
 ### Comics (image folders / CBZ)
 
@@ -415,10 +401,8 @@ nor touched. Output is non-destructive: a sibling `name.zh/` folder, or
   `MT_FONT` in `.env`
 - **Japanese manga (vertical text)**: install [manga-ocr](https://github.com/kha-white/manga-ocr)
   (`pip install manga-ocr`, bundles PyTorch ~700MB + a ~440MB model) —
-  detection stays with RapidOCR, but each bubble crop is re-recognized by
-  the manga-specialized model, turning garbled fragments into clean
-  sentences. Enabled automatically when installed (`MT_COMIC_OCR=auto`;
-  force with `manga` / `rapid`)
+  RapidOCR locates the text and Manga OCR rereads likely Japanese bubbles. Choose Japanese on the Game Localization page or run `python engines/comic_extract.py "comic.cbz" --source-language ja`.
+  `MT_COMIC_OCR=auto` uses the installed Manga OCR model for Japanese or automatic language selection. Set `manga` or `rapid` to choose a mode explicitly. If Manga OCR fails, the app logs the reason and uses RapidOCR.
 
 ### SRPG Studio games
 

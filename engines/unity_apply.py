@@ -134,7 +134,7 @@ def main():
                         d.m_Script = new_txt
                     else:
                         d.m_Script = new_txt.encode("utf-8", "surrogateescape").decode("utf-16", "surrogatepass")
-                    obj.save_typetree(d.__dict__) if False else obj.save()
+                    d.save()
                     changed = True
             elif m["kind"] == "textasset-lines":
                 d = obj.read()
@@ -153,7 +153,7 @@ def main():
                     new_txt = "\n".join(lines)
                     if isinstance(d.m_Script, str):
                         d.m_Script = new_txt
-                    obj.save()
+                    d.save()
                     changed = True
         if changed:
             bak = p + ".automt.bak"

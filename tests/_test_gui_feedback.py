@@ -1,115 +1,123 @@
-# -*- coding: utf-8 -*-
-"""GUI 按钮反馈测试：成功/失败/取消后的按钮状态与颜色反馈
-=====================================================
-直接向事件队列注入 done/error/cancelled/applied 事件（即 worker 真实投递的
-消息），断言 _poll 状态机对按钮可用性与 stage 标签颜色的处理：
-  - 失败：所有工作流按钮恢复可用（不卡死），stage 红色 ❌
-  - 取消：③ 翻译按钮恢复，stage 中性色
-  - 提取成功：②③ 可用，stage 绿色
-  - 导入成功：④/📤 恢复，stage 绿色
-运行：python tests/_test_gui_feedback.py
-"""
-import os, sys, io, time, json, glob, shutil
+"""Native Tk feedback checks for the worker queue and available actions."""
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
-import mt_config, mt_gui
-from tkinterdnd2 import TkinterDnD
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
 
-FAILS = []
-def check(name, cond, info=""):
-    print(("✓ " if cond else "✗ ") + name + (f"  {info}" if info and not cond else ""))
-    if not cond:
-        FAILS.append(name)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-lib = os.path.join(mt_config.base_dir(), "library.json")
-if os.path.exists(lib):
-    os.remove(lib)
-mt_gui.messagebox.showinfo = lambda *a, **k: None
-mt_gui.messagebox.showerror = lambda *a, **k: None
-mt_gui.messagebox.askyesno = lambda *a, **k: False
+import mt_config
+import mt_gui
 
-root = TkinterDnD.Tk()
-app = mt_gui.App(root)
-root.update()
 
-def states():
-    return tuple(str(b["state"]) for b in (app.start_btn, app.g_extract_btn,
-                                           app.g_translate_btn, app.apply_btn,
-                                           app.mtool_btn))
+class FeedbackTest(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.storage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="automt-feedback-")))
+        stack.enter_context(patch.object(mt_config, "base_dir", return_value=str(self.storage)))
+        for method in ("showinfo", "showwarning", "askyesno"):
+            stack.enter_context(patch.object(mt_gui.messagebox, method, return_value=False))
+        self.showerror = stack.enter_context(patch.object(mt_gui.messagebox, "showerror"))
+        self.root = mt_gui.TkinterDnD.Tk() if mt_gui.HAS_DND else mt_gui.tk.Tk()
+        self.addCleanup(self.close_window)
+        self.app = mt_gui.App(self.root)
+        self.root.update()
 
-def fg():
-    return str(app.lbl_stage.cget("foreground"))
+    def close_window(self):
+        for callback in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            self.root.after_cancel(callback)
+        self.root.destroy()
 
-def fire(kind, payload=None):
-    app.q.put((kind, payload))
-    for _ in range(20):
-        root.update()
-        time.sleep(0.03)
+    def select_game(self):
+        game = self.storage / "feedback game"
+        data = game / "data"
+        data.mkdir(parents=True)
+        (data / "Map001.json").write_text('{"displayName": "Demo map"}', encoding="utf-8")
+        self.app.on_drop(str(game))
+        self.assertEqual(self.app.game_engine, "rpg_mvmz")
+        return game
 
-# ---- 场景 1：提取失败（模拟 worker 投递 error）----
-app.game_path = r"E:\fake\game"
-app.apply_script = "engines/krkr_apply.py"
-app.g_extract_btn.config(state="disabled")   # game_extract() 点击后即禁用
-app.g_translate_btn.config(state="disabled")
-app.apply_btn.config(state="disabled")
-app.mtool_btn.config(state="disabled")
-app.start_btn.config(state="disabled")
-fire("error", "Simulated extraction failure")
-s = states()
-check("失败后 ②③④📤 全部恢复可用", s == ("normal",) * 5, str(s))
-check("失败 stage 红色", fg() == app.pal["err"], fg())
-check("失败 stage 文案带 ❌", app.stage_var.get().startswith("❌"))
+    def simulate_task(self, task):
+        self.app.task = task
+        self.app._update_actions()
 
-# ---- 场景 2：翻译取消 ----
-for b in (app.start_btn, app.g_translate_btn):
-    b.config(state="disabled")
-app.cancel_btn.config(state="normal")
-fire("cancelled")
-s = states()
-check("取消后 开始/③ 恢复", str(app.start_btn["state"]) == "normal"
-      and str(app.g_translate_btn["state"]) == "normal")
-check("取消 stage 中性色", fg() == app.pal["hint"], fg())
+    def fire(self, event, payload=None):
+        self.app.q.put((event, payload))
+        deadline = time.monotonic() + 2
+        while self.app.task is not None and time.monotonic() < deadline:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertIsNone(self.app.task)
 
-# ---- 场景 3：提取成功 ----
-tmp_json = os.path.join(mt_config.base_dir(), "fb_test_extracted.json")
-json.dump({"hello": ""}, open(tmp_json, "w", encoding="utf-8"))
-app.g_extract_btn.config(state="disabled")
-fire("extracted", tmp_json)
-check("提取成功 ②③ 恢复", str(app.g_extract_btn["state"]) == "normal"
-      and str(app.g_translate_btn["state"]) == "normal")
-check("提取成功 stage 绿色", fg() == app.pal["ok"], fg())
+    def assert_stage(self, key, palette_tone):
+        self.assertIn(self.app.T(key).split("{}")[0], self.app.stage_var.get())
+        self.assertEqual(str(self.app.lbl_stage.cget("foreground")), self.app.pal[palette_tone])
 
-# ---- 场景 4：翻译完成（无游戏上下文 → 不询问导入）----
-app.game_path = None
-app.apply_script = None
-fire("done", (tmp_json.replace("_extracted", "_extracted_translated"), 1, 0))
-check("完成后 开始/③ 恢复", str(app.start_btn["state"]) == "normal"
-      and str(app.g_translate_btn["state"]) == "normal")
+    def test_failed_extract_enables_retry_without_enabling_translation(self):
+        self.select_game()
+        self.simulate_task("extract")
+        self.assertTrue(self.app.g_extract_btn.instate(["disabled"]))
+        self.fire("error", "Simulated extraction failure")
+        self.assert_stage("error", "err")
+        self.assertTrue(self.app.stage_var.get().startswith("❌"))
+        self.assertTrue(self.app.g_extract_btn.instate(["!disabled"]))
+        self.assertTrue(self.app.start_btn.instate(["disabled"]))
+        self.assertTrue(self.app.g_translate_btn.instate(["disabled"]))
+        self.assertTrue(self.app.mtool_btn.instate(["!disabled"]))
+        self.showerror.assert_called_once()
 
-# ---- 场景 5：导入成功 ----
-app.game_path = r"E:\fake\game"
-app.apply_script = "engines/krkr_apply.py"
-for b in (app.apply_btn, app.mtool_btn, app.g_extract_btn):
-    b.config(state="disabled")
-app.library = {"games": [{"name": "fb", "applied": False}]}
-app.game_engine = "kirikiri"
-app._game_title_of = lambda a, b: "fb"
-fire("applied", r"E:\fake\game")
-check("导入成功 ④/📤/② 恢复", str(app.apply_btn["state"]) == "normal"
-      and str(app.mtool_btn["state"]) == "normal"
-      and str(app.g_extract_btn["state"]) == "normal")
-check("导入成功 stage 绿色", fg() == app.pal["ok"], fg())
+    def test_extracted_source_enables_game_and_quick_translation(self):
+        self.select_game()
+        source = self.storage / "feedback_extracted.json"
+        source.write_text('{"Hello": ""}', encoding="utf-8")
+        self.simulate_task("extract")
+        self.fire("extracted", str(source))
+        self.assert_stage("g_extracted", "ok")
+        self.assertEqual(self.app.src_file, str(source))
+        self.assertTrue(self.app.g_extract_btn.instate(["!disabled"]))
+        self.assertTrue(self.app.g_translate_btn.instate(["!disabled"]))
+        self.assertTrue(self.app.start_btn.instate(["!disabled"]))
 
-root.destroy()
-os.remove(tmp_json)
-if os.path.exists(lib):
-    os.remove(lib)
+    def test_cancellation_and_done_restore_quick_controls(self):
+        source = self.storage / "quick.json"
+        source.write_text('{"Hello": ""}', encoding="utf-8")
+        self.app.on_drop(str(source))
+        self.simulate_task("translate")
+        self.fire("cancelled")
+        self.assert_stage("cancelled", "hint")
+        self.assertTrue(self.app.start_btn.instate(["!disabled"]))
+        self.assertTrue(self.app.g_translate_btn.instate(["disabled"]))
+        self.assertTrue(self.app.cancel_btn.instate(["disabled"]))
 
-print()
-if FAILS:
-    print(f"✗ {len(FAILS)} 项失败: {FAILS}")
-    sys.exit(1)
-print("ALL FEEDBACK TESTS PASS")
+        output = self.storage / "quick_translated.json"
+        output.write_text('{"Hello": "你好"}', encoding="utf-8")
+        self.simulate_task("translate")
+        self.fire("done", (str(output), 1, 0))
+        self.assert_stage("done_stage", "ok")
+        self.assertEqual(self.app.barvar.get(), 100)
+        self.assertTrue(self.app.start_btn.instate(["!disabled"]))
+        self.assertTrue(self.app.g_translate_btn.instate(["disabled"]))
+        self.assertTrue(self.app.open_btn.instate(["!disabled"]))
+
+    def test_applied_updates_the_library_and_restores_game_controls(self):
+        game = self.select_game()
+        output = self.storage / "feedback_translated.json"
+        output.write_text('{"Hello": "你好"}', encoding="utf-8")
+        self.app.library_add(str(output), 1, 0)
+        self.simulate_task("apply")
+        self.assertTrue(self.app.apply_btn.instate(["disabled"]))
+        self.fire("applied", str(game))
+        self.assert_stage("applied", "ok")
+        self.assertTrue(self.app.library["games"][0]["applied"])
+        for button in (self.app.apply_btn, self.app.g_extract_btn, self.app.mtool_btn):
+            self.assertTrue(button.instate(["!disabled"]))
+        self.showerror.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
