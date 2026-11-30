@@ -186,9 +186,18 @@ check("链接：默认全年龄楼层 + 游戏分类 + 排序", url == ("https:/
 url = catalog.search_url("comic", "迷宫", adult=True)
 check("链接：成人开关切换楼层", url.startswith("https://www.dlsite.com/maniax/fsr/=/keyword/")
       and "work_type_category/comic" in url, url)
-check("链接：视频非成人模式没有在线目录", catalog.search_url("video", "x") is None)
-check("链接：视频成人模式给 FANZA", catalog.search_url("video", "a b", adult=True)
-      == "https://video.dmm.co.jp/av/list/?keyword=a%20b")
+check("链接：视频默认 YouTube（成人开关无关）",
+      catalog.search_url("video", "a b")
+      == "https://www.youtube.com/results?search_query=a%20b"
+      and catalog.search_url("video", "a b", adult=True)
+      == "https://www.youtube.com/results?search_query=a%20b")
+check("链接：视频可指定 Bilibili", catalog.search_url("video", "a b", site="bilibili")
+      == "https://search.bilibili.com/all?keyword=a%20b")
+check("链接：FANZA 需显式选择 + 成人开关",
+      catalog.search_url("video", "a b", adult=True, site="fanza")
+      == "https://video.dmm.co.jp/av/list/?keyword=a%20b"
+      and catalog.search_url("video", "a b", site="fanza") is None)
+check("链接：视频未知站点 → None", catalog.search_url("video", "a b", site="vimeo") is None)
 check("链接：空检索词 → None", catalog.search_url("game", "") is None)
 
 def item(ident, title, text=None, maker="社团A", price="495", suffix="円", stars="45", votes="89", category="パズル"):

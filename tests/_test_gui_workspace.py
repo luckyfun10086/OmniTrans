@@ -709,13 +709,26 @@ class WorkspaceTest(unittest.TestCase):
         self.root.update()
         self.assertEqual(app.it_reco_tree.item(app.it_reco_tree.get_children()[0], "values")[0],
                          app.T("it_reco_empty"))                       # 有检索词、还没抓取
+        self.assertTrue(app.it_fetch_btn.instate(["disabled"]))       # 视频没有应用内列表
+        self.assertTrue(app.it_site_cmb.winfo_ismapped())             # 站点下拉框只在视频类型出现
         with patch.object(mt_gui.webbrowser, "open") as browser:
-            app.it_open_btn.invoke()                                  # 成人开 → FANZA 检索页
-        self.assertIn("video.dmm.co.jp", browser.call_args.args[0])
+            app.it_open_btn.invoke()                                  # 默认 YouTube（通用内容）
+        self.assertIn("youtube.com/results?search_query=", browser.call_args.args[0])
         self.assertIn("%E8%88%AA%E6%B5%B7", browser.call_args.args[0])  # 检索词 = 航海
+
+        app.it_site_cmb.current(app.it_sites.index(("FANZA · 18+", "fanza")))
+        app.it_site_cmb.event_generate("<<ComboboxSelected>>")
+        with patch.object(mt_gui.webbrowser, "open") as browser:
+            app.it_open_btn.invoke()                                  # 显式选 FANZA → 成人向目录
+        self.assertIn("video.dmm.co.jp", browser.call_args.args[0])
 
         app.ck_it_adult.invoke()                                      # 关掉成人开关
         self.assertNotIn("MT_ADULT", mt_config.load_env())
+        self.assertEqual(app.it_site, "youtube")                      # FANZA 选项随开关消失
+        app.it_kind_cmb.current(app.it_kinds.index((app.T("kind_game"), "game")))
+        app.it_kind_cmb.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        self.assertFalse(app.it_site_cmb.winfo_ismapped())            # 非视频类型不显示站点框
 
     def test_interest_translate_routes_untranslated_shelf_item(self):
         app = self.app

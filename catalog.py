@@ -40,6 +40,14 @@ DLSITE_SPECS = {
 }
 ORDERS = ("trend", "sales", "release")
 FANZA = "https://video.dmm.co.jp/av/list/?keyword="
+# 视频类的浏览器检索站点：默认通用站（建模教程、剪辑素材这类普通视频也能用），
+# FANZA 是成人向目录，需显式选择且只在 adult 开关打开时可选
+VIDEO_SITES = ("youtube", "bilibili", "fanza")
+VIDEO_SITE_URLS = {
+    "youtube": "https://www.youtube.com/results?search_query=",
+    "bilibili": "https://search.bilibili.com/all?keyword=",
+    "fanza": FANZA,
+}
 
 _ITEM = re.compile(r'<dl class="work_img_main">(.*?)</dl>', re.S)
 _NAME = re.compile(r'<dd class="work_name">(.*?)</dd>', re.S)
@@ -79,15 +87,22 @@ def dlsite_url(term, kind, adult=False, order="trend", spec=None):
     return f"{DLSITE}/{floor}/fsr/=/keyword/{quoted}/{spec}/order/{order}/page/1"
 
 
-def search_url(kind, term, adult=False, order="trend"):
-    """在浏览器里打开的检索页。视频只有 FANZA（成人向，部分地区不可用）；
-    非成人模式下视频没有在线目录 → None"""
+def search_url(kind, term, adult=False, order="trend", site=None):
+    """在浏览器里打开的检索页。
+    游戏音频漫画：DLsite（adult 决定楼层）。视频：只给检索链接，站点由 site 指定，
+    缺省 YouTube（通用内容默认站）；FANZA 是成人向目录，需 site="fanza" 且 adult=True。
+    返回 None 表示没有合适的检索页（空检索词 / 未开成人开关却点名 FANZA）。"""
     term = clean_term(term)
     if not term:
         return None
     if kind in DLSITE_SPECS:
         return dlsite_url(term, kind, adult, order)
-    return FANZA + urllib.parse.quote(term, safe="") if adult else None
+    if kind == "video":
+        if site == "fanza" and not adult:
+            return None
+        base = VIDEO_SITE_URLS.get(site or "youtube")
+        return base + urllib.parse.quote(term, safe="") if base else None
+    return None
 
 
 def parse_dlsite(page):

@@ -201,7 +201,7 @@ S = {
         "order_trend": "↓ 人气", "order_sales": "↓ 销量", "order_release": "↓ 新作",
         "it_hint_works": "左侧选中标签查看对应作品。未翻译的素材点「去翻译」直接开始；已翻译的双击打开所在文件夹。",
         "it_hint_online": "列表只有文字，不含封面。选中一条后点「在浏览器打开」会打开该作品页，没选中则打开检索页；浏览器里会显示封面。",
-        "it_hint_video": "视频没有应用内列表，只能在浏览器打开检索页。",
+        "it_hint_video": "视频没有应用内列表——点「在浏览器打开」，用选中的站点检索（YouTube / Bilibili / FANZA·18+，后两者需成人开关）。",
         "it_hint_no_shelf": "先在上方选择素材库文件夹，这里会列出还没翻译的同类素材。",
         "it_pick_tag": "先在左侧选中一个内容标签，再获取对应的站点推荐。",
         "it_need_library_work": "请先在作品表里选中一条已翻译的记录。",
@@ -1952,6 +1952,12 @@ class App:
                                          state="readonly")
         self.it_order_cmb.pack(side="left", padx=(6, 0))
         self.it_order_cmb.bind("<<ComboboxSelected>>", self._interest_pick_order)
+        # 视频类的检索站点：默认 YouTube（通用内容），FANZA 需成人开关
+        self.it_site = "youtube"
+        self.it_site_var = tk.StringVar()
+        self.it_site_cmb = ttk.Combobox(online_actions, textvariable=self.it_site_var, width=10,
+                                        state="readonly")
+        self.it_site_cmb.bind("<<ComboboxSelected>>", self._interest_pick_site)
         self.it_open_btn = self._button(online_actions, "it_open_browser", self._interest_open_browser,
                                         width=0)
         self.it_open_btn.pack(side="left", padx=6)
@@ -2009,7 +2015,8 @@ class App:
         self._interest_refresh()
 
     def _interest_statics(self):
-        """下拉框文字随语言重填；真实状态存在 it_kind / it_order 里"""
+        """下拉框文字随语言重填；真实状态存在 it_kind / it_order / it_site 里。
+        站点选项站点名为专有名词，不参与翻译；FANZA 仅在成人开关打开时可选。"""
         self.it_kinds = [(self.T("interest_all_kinds"), None)] + [
             (self.T("kind_" + kind), kind) for kind in interest.KINDS]
         self.it_orders = [(self.T("order_" + order), order) for order in catalog.ORDERS]
@@ -2019,7 +2026,20 @@ class App:
         self.it_order_cmb.configure(values=[label for label, _ in self.it_orders])
         self.it_order_var.set(next((label for label, order in self.it_orders if order == self.it_order),
                                    self.it_orders[0][0]))
+        sites = [("YouTube", "youtube"), ("Bilibili", "bilibili")]
+        if self.it_adult:
+            sites.append(("FANZA · 18+", "fanza"))
+        self.it_sites = sites
+        self.it_site_cmb.configure(values=[label for label, _ in sites])
+        if self.it_site not in (key for _, key in sites):
+            self.it_site = "youtube"
+        self.it_site_var.set(next(label for label, key in sites if key == self.it_site))
         self.it_shelf_var.set(self.shelf_root or self.T("interest_shelf_empty"))
+
+    def _interest_pick_site(self, event=None):
+        index = self.it_site_cmb.current()
+        self.it_site = (self.it_sites[index][1] if 0 <= index < len(getattr(self, "it_sites", ()))
+                        else "youtube")
 
     def _interest_label(self, category, tag):
         if category == "kind":
@@ -2065,6 +2085,9 @@ class App:
         self.it_adult = self.it_adult_var.get()
         mt_config.save_env({"MT_ADULT": "1" if self.it_adult else ""})
         self.it_reco.clear()                  # 楼层不同，之前取到的结果不再适用
+        if self.it_site == "fanza" and not self.it_adult:
+            self.it_site = "youtube"          # 关掉开关后 FANZA 不再可选
+        self._interest_statics()              # 站点下拉框跟随开关重建
         self._interest_show_online()
 
     def _interest_selected_row(self):
@@ -2199,6 +2222,15 @@ class App:
         kind, term = self._interest_context()
         rows = [] if kind == "video" else self.it_reco.get((kind, term, self.it_order, self.it_adult), [])
         self.it_reco_rows = rows
+        # 视频没有应用内列表：来源下拉框只在视频类型出现，抓取按钮停用
+        if kind == "video":
+            self._interest_statics()          # 站点列表随成人开关重建
+            self.it_site_cmb.pack(side="left", padx=(6, 0))
+            self.it_fetch_btn.configure(state="disabled")
+        else:
+            self.it_site_cmb.pack_forget()
+            self.it_fetch_btn.configure(
+                state="disabled" if self.task else "normal")
         tree = self.it_reco_tree
         for iid in tree.get_children():
             tree.delete(iid)
@@ -2246,7 +2278,9 @@ class App:
         kind, term = self._interest_context()
         selected = self.it_reco_tree.selection()
         item = self.it_reco_rows[int(selected[0][2:])] if selected and selected[0][2:].isdigit() else None
-        url = item["url"] if item else catalog.search_url(kind, term, self.it_adult, self.it_order)
+        url = item["url"] if item else catalog.search_url(
+            kind, term, self.it_adult, self.it_order,
+            site=self.it_site if kind == "video" else None)
         if not url:
             messagebox.showinfo("Info", self.T("it_reco_offline" if term else "it_pick_tag"))
             return
