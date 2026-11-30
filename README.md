@@ -42,17 +42,20 @@ comics), a desktop GUI and dark mode. Everything (`.env`, `names.txt`,
 
 ## Desktop workbench
 
-Run `python mt_gui.py`. The sidebar opens five pages.
+Run `python mt_gui.py`. The sidebar opens eight pages.
 
 1. **Quick Translate** opens MTool or engine-exported JSON by drag and drop or through **Choose file**. Set the source and target languages, then select **Start**.
-2. **Game Localization** detects the format of a dropped or selected game folder, EXE, subtitle, media file or comic. Extract text, translate it, then apply the current output, choose an existing translation or export MTool JSON.
-3. **Settings** holds translation API settings and the optional drop-area background image. Background images use Pillow.
-4. **Library** records completed translations and shows their import status. Open the game or output folder from here.
-5. **Review** searches originals and translations. Double-click a row or press Enter to edit it, then save the changes to the translation file.
+2. **Game Localization** detects the engine from a game folder or EXE. Extract text, translate it, then apply the current output, choose an existing translation or export MTool JSON.
+3. **Video & Audio** opens media, subtitles or folders. SRT, VTT, ASS and SSA can be opened directly. Media reuses a matching SRT or transcribes speech locally with faster-whisper. **Export subtitles** writes a language-suffixed file next to the source subtitles.
+4. **Comics** opens a folder of page images or a CBZ archive. Extract images from CBR or CB7 archives first. OCR extracts speech bubbles. **Letter and export** writes a sibling `name.zh/` folder or `name.zh.cbz`.
+5. **Interests** tags every finished translation automatically (the rule lexicon lives in the local `interest_tags.json`; nothing ships built in — use *Suggested tags* to adopt frequent words from titles and translated text). Pick a tag to see matching works and untranslated items in your media folder; *Site picks* then reads DLsite's text-only search results for that tag (general-audience floor by default, the *Adult catalogs* switch opts in; video opens the search page in your browser instead). The list is text and links only, no cover images.
+6. **Settings** holds translation API settings and the optional drop-area background image. Background images use Pillow.
+7. **Library** records completed translations (with kind and tags) and shows their import status. Open the game or output folder from here.
+8. **Review** searches originals and translations. Double-click a row or press Enter to edit it, then save the changes to the translation file.
 
-The activity panel shows progress and logs across all five pages. You can cancel and resume a translation. When a game translation finishes, OmniTrans offers to apply it. The sidebar saves language and theme preferences in `.env`. The first launch uses the light theme.
+The activity panel shows progress and logs across all eight pages. You can cancel and resume a translation. When a game translation finishes, OmniTrans offers to apply it. The sidebar saves language and theme preferences in `.env`. The first launch uses the light theme.
 
-Use Ctrl+1 through Ctrl+5 to switch pages, Ctrl+O to choose a file and Ctrl+Shift+O to choose a folder. Install `tkinterdnd2` to enable drag and drop when running from source.
+Use Ctrl+1 through Ctrl+8 to switch pages, Ctrl+O to choose a file and Ctrl+Shift+O to choose a folder. Install `tkinterdnd2` to enable drag and drop when running from source.
 >
 > Rebuild the exe (engine scripts are bundled as data files — don't drop
 > the `--add-data` entries):
@@ -195,7 +198,7 @@ work in every mode.
 | **Unity** (TextAsset scenarios / MonoBehaviour strings / Addressables & Localization bundles) | `*_Data` + `StreamingAssets/**/*.bundle` | ✅ supported (needs UnityPy — the GUI offers to install it on first use; strings compiled into DLLs are out of scope) |
 | **Subtitles** (.srt / .ass / .vtt) | any folder containing subtitle files | ✅ supported — dedup + timeline-preserving write to `name.zh.srt` next to the originals (non-destructive) |
 | **Video / Audio** (no subtitles) | `.mp4` `.mkv` `.ts` … / `.mp3` `.m4a` … | ✅ supported — local Whisper transcription (faster-whisper) generates the `.srt`, then the subtitle flow takes over; existing same-name `.srt` files are reused, never re-transcribed |
-| **Comics** (image folders / `.cbz`) | folders of page images, `.cbz`/`.cbr`/`.cb7` | ✅ supported — local OCR ([rapidocr-onnxruntime](https://github.com/RapidAI/RapidOCR)) → translate → Pillow lettering (vertical text in tall boxes for zh/ja, auto font sizing); output to a sibling `name.zh/` folder or `name.zh.cbz`, originals untouched |
+| **Comics** (image folders / `.cbz`) | folders of page images, `.cbz` | ✅ supported — local OCR ([rapidocr-onnxruntime](https://github.com/RapidAI/RapidOCR)) → translate → Pillow lettering (vertical text in tall boxes for zh/ja, auto font sizing); output to a sibling `name.zh/` folder or `name.zh.cbz`, originals untouched |
 
 Detected but not (yet) supported: SiglusEngine (Key), ExHIBIT,
 NScripter, EXSTIA — dropping such a folder tells you which engine it is and
@@ -375,7 +378,7 @@ same-name `.srt` are reused as-is. Progress streams live into the GUI log.
 - Model: downloaded automatically on first transcription and cached
   (`small` ≈ 244 MB by default); pick `tiny`…`large-v3` via `MT_ASR_MODEL` in
   `.env`. Slow HuggingFace downloads? Set `HF_ENDPOINT=https://hf-mirror.com`
-- Choose the speech language on the Game Localization page. Selecting Japanese keeps slightly more audio around short pauses. For CLI use, run `python engines/media_extract.py "video.mp4" --source-language ja`. Without the flag, the CLI reads `MT_SL` from `.env` and defaults to automatic detection.
+- Choose the speech language on the Video & Audio page. Selecting Japanese keeps slightly more audio around short pauses. For CLI use, run `python engines/media_extract.py "video.mp4" --source-language ja`. Without the flag, the CLI reads `MT_SL` from `.env` and defaults to automatic detection.
 - To transcribe again, copy the media to a folder without a matching `.srt` and extract it there. The desktop app outputs separate subtitles.
 
 ### Comics (image folders / CBZ)
@@ -401,7 +404,7 @@ nor touched. Output is non-destructive: a sibling `name.zh/` folder, or
   `MT_FONT` in `.env`
 - **Japanese manga (vertical text)**: install [manga-ocr](https://github.com/kha-white/manga-ocr)
   (`pip install manga-ocr`, bundles PyTorch ~700MB + a ~440MB model) —
-  RapidOCR locates the text and Manga OCR rereads likely Japanese bubbles. Choose Japanese on the Game Localization page or run `python engines/comic_extract.py "comic.cbz" --source-language ja`.
+  RapidOCR locates the text and Manga OCR rereads likely Japanese bubbles. Choose Japanese on the Comics page or run `python engines/comic_extract.py "comic.cbz" --source-language ja`.
   `MT_COMIC_OCR=auto` uses the installed Manga OCR model for Japanese or automatic language selection. Set `manga` or `rapid` to choose a mode explicitly. If Manga OCR fails, the app logs the reason and uses RapidOCR.
 
 ### SRPG Studio games

@@ -143,7 +143,7 @@ check("完成自动入馆", len(app.library["games"]) == 1
       and app.library["games"][0]["name"] == os.path.basename(game))
 
 # ========== 4) ✏️ 微调页：加载→搜索→双击编辑→保存 ==========
-app.nb.select(4)
+app.nb.select(7)
 root.update()
 click(app.rv_load_btn)
 pump(3)
@@ -189,7 +189,7 @@ if dlg:
     check("修改计数清零", app.review_dirty == 0)
 
 # ========== 5) 📚 图书馆：选中 + 打开译文 ==========
-app.nb.select(3)
+app.nb.select(6)
 root.update()
 kids = [k for k in app.lib_tree.get_children() if k != "libempty"]
 check("图书馆有记录", len(kids) == 1)

@@ -2,7 +2,10 @@
 """
 OmniTrans 上位机（GUI，中英双语）
 =============================================
-- 侧栏提供快速翻译、游戏汉化、设置、图书馆和译文微调，底部显示任务和日志。
+- 侧栏提供快速翻译、游戏汉化、音视频听译、漫画翻译、感兴趣、设置、图书馆和译文微调，
+  底部显示任务和日志。
+- 感兴趣：翻译完成入馆时按规则自动打标签（interest.py），据此推荐素材库里还没翻译的
+  同类内容，以及站点上的同类作品（catalog.py，纯文字列表，不显示封面）
 - 顶部 中/EN 切换按钮，所有界面文字即时切换，选择持久化到 .env (MT_LANG)
 - 拖拽 json 走翻译管线；拖游戏目录/EXE/字幕/音视频/漫画自动按内容识别路由：
   单文件按扩展名判意图（拖的是它），目录按内容判（游戏 > 媒体 > 字幕 > 漫画）
@@ -10,12 +13,15 @@ OmniTrans 上位机（GUI，中英双语）
 """
 import json, re, sys, io, os, time, queue, random, hashlib, threading, traceback
 import urllib.request, urllib.parse
+import webbrowser
 from collections import Counter
 
+import catalog
+import interest
 import mt_config
 
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -92,6 +98,7 @@ S = {
         "lib_title": "查看翻译和导入记录，打开游戏目录或译文所在位置。",
         "lib_col_name": "游戏名", "lib_col_engine": "引擎",
         "lib_col_count": "条数", "lib_col_status": "状态", "lib_col_date": "日期",
+        "lib_col_tags": "标签",
         "lib_st_done": "已翻译", "lib_st_applied": "✓ 已导入游戏",
         "lib_open_game": "打开游戏目录", "lib_open_out": "打开译文", "lib_del": "删除记录",
         "lib_empty": "暂无记录",
@@ -127,7 +134,7 @@ S = {
         "path_miss": "路径不存在 / path not found:\n{}",
         "workbench": "本地化工作台",
         "quick_intro": "翻译从 MTool 或游戏引擎导出的 JSON 文本。",
-        "game_intro": "选择游戏、字幕、音视频或漫画，自动识别格式。",
+        "game_intro": "选择游戏目录或 EXE，自动识别游戏引擎。",
         "settings_intro": "翻译接口和外观偏好保存在本机 .env。",
         "app_light": "浅色模式", "app_dark": "深色模式",
         "pick_file": "选择文件…", "pick_folder": "选择文件夹…",
@@ -147,19 +154,86 @@ S = {
         "comic_source": "漫画原文语言",
         # ---- 音视频 / 漫画板块 ----
         "tab_media": "音视频听译",
-        "media_intro": "拖入视频或音频，本地 Whisper 听译成字幕，再走翻译管线生成译文。",
-        "media_input": "已识别的音视频",
+        "media_intro": "选择音视频或字幕文件。本地 Whisper 可将语音转成字幕。",
+        "media_input": "音视频与字幕",
+        "media_apply": "④ 导出字幕",
+        "media_applied": "字幕已导出",
+        "media_apply_confirm": "使用 {} 导出字幕？\n\n来源：{}\n\n译文字幕会生成在原字幕旁边。",
         "media_formats": ("支持 25 种封装：MP4 / MKV / AVI / MOV / WebM / TS / MP3 / WAV / "
-                          "FLAC / OPUS 等；目录内已有字幕会自动复用，缺失的才听译。"),
+                          "FLAC / OPUS 等；复用同名 SRT。也可直接载入 SRT / VTT / ASS / SSA。"),
         "media_deps": "听译组件：{}",
-        "dep_ok": "✓ 就绪",
-        "dep_missing": "未安装（拖入素材时自动询问安装）",
+        "dep_ok": "就绪",
+        "dep_missing": "未安装",
         "tab_comic": "漫画翻译",
-        "comic_intro": "拖入图片文件夹或 CBZ/CBR/CB7，OCR 识别气泡内文字，翻译后原位嵌字。",
+        "comic_intro": "拖入图片文件夹或 CBZ，识别气泡文字，翻译后嵌字。",
         "comic_input": "已识别的漫画",
-        "comic_formats": ("支持 jpg / png / webp / gif / bmp / avif 图片文件夹与 CBZ / CBR / CB7 "
-                          "档案；日漫竖排推荐安装 manga-ocr 增强（拖入日漫时会询问）。"),
+        "comic_apply": "④ 嵌字并导出",
+        "comic_applied": "漫画已导出",
+        "comic_apply_confirm": "使用 {} 嵌字并导出？\n\n来源：{}\n\n译文漫画会生成在原素材旁边。",
+        "comic_formats": ("支持 JPG / PNG / WebP / GIF / BMP / AVIF 页图和 CBZ。"
+                          "CBR 或 CB7 请先解包为图片文件夹。日漫竖排可在提取时安装 Manga OCR 增强识别。"),
         "comic_deps": "漫画组件：{}",
+        # ---- 感兴趣：兴趣标签与推荐 ----
+        "tab_interest": "感兴趣",
+        "interest_intro": "按你翻译过的内容自动打标签，并推荐同类的游戏、音频、视频和漫画。",
+        "interest_shelf": "素材库",
+        "interest_shelf_empty": "未设置：选择存放素材的文件夹，用来推荐还没翻译的内容",
+        "interest_shelf_pick": "选择素材库…",
+        "interest_shelf_title": "选择素材库文件夹（游戏、音视频、漫画都可以放在里面）",
+        "interest_shelf_scan": "扫描",
+        "interest_adult": "包含成人向目录（我已成年）",
+        "interest_rules": "标签规则…",
+        "interest_candidates": "候选标签…",
+        "interest_kind": "类型",
+        "interest_all_kinds": "全部",
+        "kind_game": "游戏", "kind_audio": "音频", "kind_video": "视频",
+        "kind_comic": "漫画", "kind_text": "文本",
+        "cat_content": "内容", "cat_engine": "引擎", "cat_kind": "类型", "cat_lang": "语言",
+        "interest_view_works": "我的作品",
+        "interest_view_online": "站点推荐",
+        "it_col_tag": "标签", "it_col_cat": "类别", "it_col_count": "作品数", "it_col_last": "最近",
+        "it_col_work": "作品", "it_col_type": "类型", "it_col_state": "状态", "it_col_hit": "标签",
+        "it_col_title": "标题", "it_col_maker": "作者 / 社团", "it_col_meta": "价格 · 评分",
+        "it_col_site": "分类",
+        "it_add_tag": "添加标签…", "it_del_tag": "移除标签", "it_translate": "去翻译",
+        "it_fetch": "获取推荐",
+        "it_open_browser": "在浏览器打开",
+        "order_trend": "↓ 人气", "order_sales": "↓ 销量", "order_release": "↓ 新作",
+        "it_hint_works": "左侧选中标签查看对应作品。未翻译的素材点「去翻译」直接开始；已翻译的双击打开所在文件夹。",
+        "it_hint_online": "列表只有文字，不含封面。选中一条后点「在浏览器打开」会打开该作品页，没选中则打开检索页；浏览器里会显示封面。",
+        "it_hint_video": "视频没有应用内列表，只能在浏览器打开检索页。",
+        "it_hint_no_shelf": "先在上方选择素材库文件夹，这里会列出还没翻译的同类素材。",
+        "it_pick_tag": "先在左侧选中一个内容标签，再获取对应的站点推荐。",
+        "it_need_library_work": "请先在作品表里选中一条已翻译的记录。",
+        "it_need_tag_and_work": "移除标签需要同时选中：左侧的一个内容标签，和右侧的一条已翻译记录。",
+        "it_need_shelf_item": "请先在作品表里选中一条未翻译的素材。",
+        "it_st_done": "已翻译", "it_st_applied": "已导入", "it_st_new": "未翻译",
+        "it_tags_empty": "还没有标签：点「候选标签」采纳，或先翻译几部作品",
+        "it_works_empty": "没有对应作品",
+        "it_reco_empty": "还没有获取推荐。",
+        "it_reco_offline": "这个类型没有应用内列表。",
+        "it_cand_empty": "没有找到反复出现的词。",
+        "reco_loading": "正在读取站点推荐…",
+        "reco_done": "站点推荐 {} 条",
+        "reco_failed": "站点推荐读取失败（可点「在浏览器打开」）",
+        "it_log_scan": "[interest] 素材库：识别 {} 项，其中未入库 {} 项",
+        "it_log_adopt": "[interest] 采纳 {} 个候选标签，已重新打标签",
+        "it_log_retag": "[interest] 图书馆 {} 条记录的标签已更新",
+        "it_rule_title": "标签规则",
+        "it_col_rule_tag": "标签", "it_col_rule_kw": "匹配关键词", "it_col_rule_search": "检索词",
+        "it_rule_add": "新增…", "it_rule_edit": "编辑…", "it_rule_del": "删除", "it_rule_close": "关闭",
+        "it_rule_form_new": "新增标签规则", "it_rule_form_edit": "编辑标签规则",
+        "it_rule_tag": "标签", "it_rule_kw": "匹配关键词", "it_rule_search": "站点检索词",
+        "it_rule_kw_hint": "每行一个或用逗号分隔，不分大小写。命中作品名一次、或命中正文两次即打上标签。",
+        "it_rule_need": "标签和关键词都要填。",
+        "it_rule_dup": "已有同名的标签规则。",
+        "it_save": "保存", "it_cancel": "取消",
+        "it_cand_title": "候选标签",
+        "it_cand_hint": "从素材名和已翻译正文中找到的反复出现的词。按住 Ctrl 可多选；采纳后成为标签规则，之后可在「标签规则」里修改。",
+        "it_cand_adopt": "采纳选中",
+        "it_cand_col": "候选词", "it_cand_n": "出现在",
+        "it_add_tag_title": "为「{}」添加标签",
+        "it_add_tag_prompt": "输入标签名，多个用逗号分隔：",
         "apply_confirm": "将 {} 导入以下位置？\n\n{}\n\n支持的引擎会备份原文件或生成补丁。",
         "installing": "正在安装 {}…", "installed": "{} 已安装",
     },
@@ -229,6 +303,7 @@ S = {
         "lib_title": "View translation and import history, then open the relevant folder.",
         "lib_col_name": "Game", "lib_col_engine": "Engine",
         "lib_col_count": "Strings", "lib_col_status": "Status", "lib_col_date": "Date",
+        "lib_col_tags": "Tags",
         "lib_st_done": "Translated", "lib_st_applied": "✓ Applied to game",
         "lib_open_game": "Open game folder", "lib_open_out": "Open output", "lib_del": "Delete entry",
         "lib_empty": "No records yet",
@@ -264,7 +339,7 @@ S = {
         "path_miss": "Path not found / 路径不存在:\n{}",
         "workbench": "Localization workbench",
         "quick_intro": "Translate JSON text exported from MTool or a game engine.",
-        "game_intro": "Choose a game, subtitles, media or a comic to detect its format.",
+        "game_intro": "Choose a game folder or EXE to detect its engine.",
         "settings_intro": "Translation API and appearance preferences are saved in your local .env.",
         "app_light": "Light mode", "app_dark": "Dark mode",
         "pick_file": "Choose file…", "pick_folder": "Choose folder…",
@@ -284,19 +359,86 @@ S = {
         "comic_source": "Comic source language",
         # ---- Media / comic pages ----
         "tab_media": "Video & Audio",
-        "media_intro": "Drop a video or audio file — local Whisper transcribes it, then the usual pipeline translates.",
-        "media_input": "Detected media",
+        "media_intro": "Choose media or subtitles. Local Whisper can turn speech into subtitles.",
+        "media_input": "Media and subtitles",
+        "media_apply": "④ Export subtitles",
+        "media_applied": "Subtitles exported",
+        "media_apply_confirm": "Export subtitles using {}?\n\nSource: {}\n\nThe output will be saved next to the source subtitles.",
         "media_formats": ("25 containers supported: MP4 / MKV / AVI / MOV / WebM / TS / MP3 / WAV / "
-                          "FLAC / OPUS etc.; existing subtitles next to the file are reused, only missing ones are transcribed."),
+                          "FLAC / OPUS and more. Reuses same-name SRT. Also accepts SRT, VTT, ASS and SSA."),
         "media_deps": "ASR components: {}",
         "dep_ok": "ready",
-        "dep_missing": "not installed (auto-install prompt on first drop)",
+        "dep_missing": "not installed",
         "tab_comic": "Comics",
-        "comic_intro": "Drop an image folder or CBZ/CBR/CB7 — OCR reads the bubbles, translation is lettered back in place.",
+        "comic_intro": "Choose an image folder or CBZ to read and translate speech bubbles.",
         "comic_input": "Detected comic",
-        "comic_formats": ("Supports jpg / png / webp / gif / bmp / avif folders and CBZ / CBR / CB7 archives; "
-                          "manga-ocr is recommended for Japanese vertical text (prompted on first JA drop)."),
+        "comic_apply": "④ Letter and export",
+        "comic_applied": "Comic exported",
+        "comic_apply_confirm": "Letter and export using {}?\n\nSource: {}\n\nThe output will be saved next to the source comic.",
+        "comic_formats": ("Supports JPG, PNG, WebP, GIF, BMP and AVIF pages and CBZ archives. "
+                          "Unpack CBR or CB7 archives first. Manga OCR helps with Japanese vertical text."),
         "comic_deps": "Comic components: {}",
+        # ---- Interests: tags and recommendations ----
+        "tab_interest": "Interests",
+        "interest_intro": "Tags what you translate and recommends matching games, audio, video and comics.",
+        "interest_shelf": "Media folder",
+        "interest_shelf_empty": "Not set: choose the folder that holds your media to recommend untranslated items",
+        "interest_shelf_pick": "Choose folder…",
+        "interest_shelf_title": "Choose your media folder (games, video, audio and comics can all live here)",
+        "interest_shelf_scan": "Scan",
+        "interest_adult": "Adult catalogs (I am an adult)",
+        "interest_rules": "Tag rules…",
+        "interest_candidates": "Suggested tags…",
+        "interest_kind": "Type",
+        "interest_all_kinds": "All",
+        "kind_game": "Game", "kind_audio": "Audio", "kind_video": "Video",
+        "kind_comic": "Comic", "kind_text": "Text",
+        "cat_content": "Topic", "cat_engine": "Engine", "cat_kind": "Type", "cat_lang": "Language",
+        "interest_view_works": "My works",
+        "interest_view_online": "Site picks",
+        "it_col_tag": "Tag", "it_col_cat": "Kind", "it_col_count": "Works", "it_col_last": "Last",
+        "it_col_work": "Work", "it_col_type": "Type", "it_col_state": "Status", "it_col_hit": "Tags",
+        "it_col_title": "Title", "it_col_maker": "Maker", "it_col_meta": "Price · rating",
+        "it_col_site": "Category",
+        "it_add_tag": "Add tag…", "it_del_tag": "Remove tag", "it_translate": "Translate",
+        "it_fetch": "Fetch picks",
+        "it_open_browser": "Open in browser",
+        "order_trend": "↓ Popular", "order_sales": "↓ Sales", "order_release": "↓ New",
+        "it_hint_works": "Select a tag on the left to see matching works. Select an untranslated item and choose Translate to start; double-click a translated work to open its folder.",
+        "it_hint_online": "Text only, no covers. With a row selected, Open in browser opens that work; otherwise it opens the search page. The browser shows covers.",
+        "it_hint_video": "Video has no in-app listing; the search page opens in your browser.",
+        "it_hint_no_shelf": "Choose your media folder above to list untranslated items of each kind here.",
+        "it_pick_tag": "Select a topic tag on the left first.",
+        "it_need_library_work": "Select a translated work in the table first.",
+        "it_need_tag_and_work": "Removing a tag needs a topic tag on the left and a translated work on the right, both selected.",
+        "it_need_shelf_item": "Select an untranslated item in the table first.",
+        "it_st_done": "Translated", "it_st_applied": "Applied", "it_st_new": "Not translated",
+        "it_tags_empty": "No tags yet: adopt suggested tags or translate a few works",
+        "it_works_empty": "No matching works",
+        "it_reco_empty": "No picks fetched yet.",
+        "it_reco_offline": "This type has no in-app listing.",
+        "it_cand_empty": "No recurring words found.",
+        "reco_loading": "Reading site picks…",
+        "reco_done": "{} site picks",
+        "reco_failed": "Could not read site picks (use Open in browser)",
+        "it_log_scan": "[interest] media folder: {} items found, {} not translated yet",
+        "it_log_adopt": "[interest] adopted {} suggested tags and retagged",
+        "it_log_retag": "[interest] updated tags on {} library entries",
+        "it_rule_title": "Tag rules",
+        "it_col_rule_tag": "Tag", "it_col_rule_kw": "Keywords", "it_col_rule_search": "Search term",
+        "it_rule_add": "Add…", "it_rule_edit": "Edit…", "it_rule_del": "Delete", "it_rule_close": "Close",
+        "it_rule_form_new": "Add tag rule", "it_rule_form_edit": "Edit tag rule",
+        "it_rule_tag": "Tag", "it_rule_kw": "Keywords", "it_rule_search": "Site search term",
+        "it_rule_kw_hint": "One per line or comma-separated; case-insensitive. A tag applies when a keyword hits the title once or the text twice.",
+        "it_rule_need": "Fill in both the tag and keywords.",
+        "it_rule_dup": "A rule with this tag already exists.",
+        "it_save": "Save", "it_cancel": "Cancel",
+        "it_cand_title": "Suggested tags",
+        "it_cand_hint": "Words that recur across titles and translated text. Ctrl-click to select several; adopted words become tag rules you can edit later.",
+        "it_cand_adopt": "Adopt selected",
+        "it_cand_col": "Word", "it_cand_n": "In",
+        "it_add_tag_title": "Add tags to \"{}\"",
+        "it_add_tag_prompt": "Type tag names, separated by commas:",
         "apply_confirm": "Apply {} to the following location?\n\n{}\n\nSupported engines back up original files or generate a patch.",
         "installing": "Installing {}…", "installed": "{} installed",
     },
@@ -822,6 +964,7 @@ PAGES = (
     ("tab_game", "game_intro"),
     ("tab_media", "media_intro"),
     ("tab_comic", "comic_intro"),
+    ("tab_interest", "interest_intro"),
     ("tab_cfg", "settings_intro"),
     ("tab_lib", "lib_title"),
     ("tab_review", "rv_title"),
@@ -1278,6 +1421,11 @@ class App:
             "game_path": self.game_path or "",
             "output": src_file or "",
         })
+        # 兴趣标签：进馆时按规则自动补上（之前手动加的、移除过的都保留）
+        entry["kind"] = interest.kind_of(eng_key, self.game_path)
+        entry["sl"] = dict(LANGS).get(self.sl_var.get(), "auto")
+        entry["tl"] = dict(LANGS).get(self.tl_var.get(), "zh-CN")
+        interest.retag(entry, self._interest_rules())
         self._library_save()
         self._library_refresh()
         self.log(f"[library] 已收录「{name}」（{eng_name}，{ok} 条）")
@@ -1300,8 +1448,8 @@ class App:
         for i, g in enumerate(self.library["games"]):
             st = self.T("lib_st_applied") if g.get("applied") else self.T("lib_st_done")
             t.insert("", "end", iid=f"lib{i}", values=(
-                g.get("name", "?"), g.get("engine_name", "?"),
-                g.get("translated", 0), st, g.get("translated_at", "")))
+                g.get("name", "?"), "、".join(interest.active_tags(g)), g.get("engine_name", "?"),
+                st, g.get("translated", 0), (g.get("translated_at") or "")[5:]))
         if not self.library["games"]:
             t.insert("", "end", iid="libempty", values=(self.T("lib_empty"), "", "", "", ""))
 
@@ -1496,8 +1644,9 @@ class App:
         self.nb = ttk.Notebook(work, style="Workspace.TNotebook", takefocus=False)
         self.nb.grid(row=1, column=0, sticky="nsew")
         self._recognition_hosts = {}
+        self._input_labels = {}
         for build in (self._build_quick, self._build_game, self._build_media,
-                      self._build_comic, self._build_settings,
+                      self._build_comic, self._build_interest, self._build_settings,
                       self._build_library, self._build_review):
             page = ttk.Frame(self.nb)
             self.nb.add(page)
@@ -1529,7 +1678,9 @@ class App:
         self.page_caption.configure(text=self.T(caption))
         for i, button in enumerate(self.nav_buttons):
             button.state(["selected"] if i == index else ["!selected"])
-        if index in (self._page_index("tab_media"), self._page_index("tab_comic")):
+        if index == self._page_index("tab_interest"):
+            self._interest_sync()                 # 每次进板块：补标签、扫素材库
+        elif index in (self._page_index("tab_media"), self._page_index("tab_comic")):
             self._refresh_dep_status()
 
     def _pick_shortcut(self, command):
@@ -1592,11 +1743,7 @@ class App:
         self._button(row, "pick_file", self.pick).pack(side="left")
         self._button(row, "pick_folder", self.pick_folder).pack(side="left", padx=6)
         self._button(row, "quick_languages", lambda: self._show_page(0)).pack(side="right")
-        self.g_engine_var = tk.StringVar(value=self.T("g_engine").format(self.T("g_unknown")))
-        ttk.Label(row, textvariable=self.g_engine_var, style="Surface.TLabel").pack(
-            side="left", padx=9)
-        self.g_path_var = tk.StringVar(value=self.T("game_empty"))
-        self._path_field(source, self.g_path_var).pack(fill="x", pady=(7, 0))
+        self._build_input_labels(source, row, "game")
 
         # 识别语言行（听译语言/漫画原文语言）：挂在 Notebook 容器上，用 in_ 按引擎
         # 装进对应板块（游戏/音视频/漫画页），非媒体引擎时收起——见 _update_game_label
@@ -1634,17 +1781,13 @@ class App:
         self._build_stream_page(page, "comic")
 
     def _build_stream_page(self, page, kind):
-        """音视频/漫画板块共用骨架：识别输入 + ②③④ + 组件状态 + 格式说明。
-        ②③④ 与游戏汉化页共用同一套处理器（game_extract / start / apply_to_game），
-        引擎状态（g_engine_var/g_path_var）也共用——按钮只是随板块各放一份。"""
+        """音视频与漫画页面共用布局和任务处理器。"""
         section = self._section(page, f"{kind}_input")
         row = ttk.Frame(section, style="Surface.TFrame")
         row.pack(fill="x")
         self._button(row, "pick_file", self.pick).pack(side="left")
         self._button(row, "pick_folder", self.pick_folder).pack(side="left", padx=6)
-        ttk.Label(row, textvariable=self.g_engine_var, style="Surface.TLabel").pack(
-            side="left", padx=9)
-        self._path_field(section, self.g_path_var).pack(fill="x", pady=(7, 0))
+        self._build_input_labels(section, row, kind)
         host = ttk.Frame(section, style="Surface.TFrame")
         host.pack(fill="x")
         self._recognition_hosts[kind] = host          # 识别语言行按引擎挂到这里
@@ -1654,7 +1797,7 @@ class App:
         extract = self._button(actions, "g_extract", self.game_extract,
                                style="Accent.TButton", state="disabled")
         translate = self._button(actions, "g_translate", self.start, state="disabled")
-        apply_btn = self._button(actions, "g_apply", self.apply_to_game, state="disabled")
+        apply_btn = self._button(actions, f"{kind}_apply", self.apply_to_game, state="disabled")
         for button in (extract, translate, apply_btn):
             button.pack(side="left", padx=(0, 6))
         setattr(self, f"{kind}_extract_btn", extract)
@@ -1672,14 +1815,21 @@ class App:
         hint.pack(fill="x")
         hint.bind("<Configure>", lambda e: hint.configure(wraplength=e.width))
 
+    def _build_input_labels(self, section, row, kind):
+        engine = tk.StringVar(value=self.T("g_engine").format(self.T("g_unknown")))
+        path = tk.StringVar(value=self.T("game_empty"))
+        ttk.Label(row, textvariable=engine, style="Surface.TLabel").pack(side="left", padx=9)
+        self._path_field(section, path).pack(fill="x", pady=(7, 0))
+        self._input_labels[kind] = engine, path
+
     def _page_index(self, key):
         return [i for i, (k, _) in enumerate(PAGES) if k == key][0]
 
+    def _engine_kind(self):
+        return {"media": "media", "subtitle": "media", "comic": "comic"}.get(self.game_engine, "game")
+
     def _engine_page(self):
-        """当前识别引擎应显示的板块：media/comic 有专属页，其余回游戏汉化页"""
-        return {"media": self._page_index("tab_media"),
-                "comic": self._page_index("tab_comic")}.get(
-            self.game_engine, self._page_index("tab_game"))
+        return self._page_index(f"tab_{self._engine_kind()}")
 
     def _refresh_dep_status(self):
         """音视频/漫画页的组件就绪状态（进入页面时刷新）"""
@@ -1691,11 +1841,592 @@ class App:
 
         self.media_dep_var.set(self.T("media_deps").format(
             f"faster-whisper {mark(mt_config.check_fasterwhisper())}"))
-        self.comic_dep_var.set(self.T("comic_deps").format(" + ".join(
-            f"{name} {mark(ok)}" for name, ok in (
-                ("rapidocr", mt_config.check_rapidocr()),
-                ("manga-ocr", mt_config.check_mangaocr()),
-                ("Pillow", mt_config.check_pillow())))))
+        comic_dependencies = (
+            ("RapidOCR", mt_config.check_rapidocr()),
+            ("Manga OCR", mt_config.check_mangaocr()),
+            ("Pillow", mt_config.check_pillow(engine=True)),
+        )
+        comic_status = "  |  ".join(f"{name} {mark(ready)}" for name, ready in comic_dependencies)
+        self.comic_dep_var.set(self.T("comic_deps").format(comic_status))
+
+    # ---------------- 感兴趣：兴趣标签与推荐 ----------------
+    def _build_interest(self, page):
+        env = mt_config.load_env()
+        self.rules = None                    # 标签规则：首次用到时才从磁盘读（见 _interest_rules）
+        self._rules_mtime = None
+        self._retagged = {}                  # 已按当前规则算过标签的记录 {名称: (规则版本, 记录戳)}
+        self.shelf_root = env.get("MT_SHELF", "")
+        self.shelf = []                      # 素材库扫描结果（只读）
+        self.it_kind = None                  # 类型筛选；None = 全部
+        self.it_order = "trend"
+        self.it_adult = env.get("MT_ADULT") == "1"
+        self.it_rows = []                    # 标签表的数据源（兴趣画像）
+        self.it_works = []                   # 作品表的数据源：{"entry": 记录} 或 {"item": 素材}
+        self.it_reco_rows = []               # 站点推荐表的数据源
+        self.it_reco = {}                    # 已取到的站点推荐 {(类型, 检索词, 排序, 成人): 条目}
+        self.it_cache = None                 # 站点推荐的本地缓存（首次联网时才建）
+
+        page.columnconfigure(0, weight=5, uniform="pane")
+        page.columnconfigure(1, weight=7, uniform="pane")
+        page.rowconfigure(2, weight=1)
+
+        shelf = ttk.Frame(page)
+        shelf.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self._label(shelf, "interest_shelf").pack(side="left", padx=(13, 7))
+        self.it_shelf_btn = self._button(shelf, "interest_shelf_pick", self._interest_pick_shelf)
+        self.it_shelf_btn.pack(side="right", padx=(6, 13))
+        self.it_scan_btn = self._button(shelf, "interest_shelf_scan", self._interest_scan)
+        self.it_scan_btn.pack(side="right")
+        self.it_shelf_var = tk.StringVar()
+        self._path_field(shelf, self.it_shelf_var).pack(side="left", fill="x", expand=True)
+
+        filters = ttk.Frame(page)
+        filters.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 5))
+        self._label(filters, "interest_kind").pack(side="left", padx=(13, 6))
+        self.it_kind_var = tk.StringVar()
+        self.it_kind_cmb = ttk.Combobox(filters, textvariable=self.it_kind_var, width=9, state="readonly")
+        self.it_kind_cmb.pack(side="left")
+        self.it_kind_cmb.bind("<<ComboboxSelected>>", self._interest_pick_kind)
+        self.it_rules_btn = self._button(filters, "interest_rules", self._interest_rules_dialog, width=0)
+        self.it_rules_btn.pack(side="left", padx=(12, 0))
+        self.it_cand_btn = self._button(filters, "interest_candidates", self._interest_candidates_dialog,
+                                        width=0)
+        self.it_cand_btn.pack(side="left", padx=6)
+        self.it_adult_var = tk.BooleanVar(value=self.it_adult)
+        self.ck_it_adult = ttk.Checkbutton(
+            filters, text=self.T("interest_adult"), variable=self.it_adult_var,
+            command=self._interest_set_adult)
+        self.ck_it_adult.pack(side="right", padx=(6, 13))
+        self.text_widgets.append((self.ck_it_adult, "interest_adult"))
+
+        tags = ttk.Frame(page)
+        tags.grid(row=2, column=0, sticky="nsew", padx=(13, 4))
+        self.it_tag_tree = self._table(tags, (("tag", "it_col_tag", 96), ("cat", "it_col_cat", 44),
+                                              ("count", "it_col_count", 44), ("last", "it_col_last", 52)), height=5)
+        self.it_tag_tree.bind("<<TreeviewSelect>>",
+                              lambda e: (self._interest_show_works(), self._interest_show_online()))
+
+        detail = ttk.Frame(page)
+        detail.grid(row=2, column=1, sticky="nsew", padx=(4, 13))
+        detail.columnconfigure(0, weight=1)
+        detail.rowconfigure(1, weight=1)
+        head = ttk.Frame(detail)
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 5))
+        self.it_works_btn = self._button(head, "interest_view_works",
+                                         lambda: self._interest_set_view("works"))
+        self.it_works_btn.pack(side="left")
+        self.it_online_btn = self._button(head, "interest_view_online",
+                                          lambda: self._interest_set_view("online"))
+        self.it_online_btn.pack(side="left", padx=(6, 0))
+        self.it_detail_var = tk.StringVar()
+        ttk.Label(head, textvariable=self.it_detail_var, style="Hint.TLabel").pack(side="left", padx=(10, 0))
+
+        # 两张明细表占同一格，按视图切换显示。按钮行要先 pack 到底部，表格才会让出高度。
+        self.it_works_box = ttk.Frame(detail)
+        self.it_works_box.grid(row=1, column=0, sticky="nsew")
+        works_actions = ttk.Frame(self.it_works_box)
+        works_actions.pack(side="bottom", fill="x", pady=(6, 0))
+        # ttk 按钮默认有 11 个字符宽的下限，右侧面板在最小窗口下只有约 330px，
+        # 这里的操作按钮一律按文字自然宽度排（同侧栏按钮的做法）
+        self.it_add_btn = self._button(works_actions, "it_add_tag", self._interest_add_tag, width=0)
+        self.it_add_btn.pack(side="left")
+        self.it_del_btn = self._button(works_actions, "it_del_tag", self._interest_del_tag, width=0)
+        self.it_del_btn.pack(side="left", padx=6)
+        self.it_go_btn = self._button(works_actions, "it_translate", self._interest_translate,
+                                      style="Accent.TButton", width=0)
+        self.it_go_btn.pack(side="left")
+        self.it_work_tree = self._table(self.it_works_box, (
+            ("work", "it_col_work", 150), ("type", "it_col_type", 52),
+            ("state", "it_col_state", 56), ("hit", "it_col_hit", 86)), height=5)
+        self.it_work_tree.bind("<Double-1>", lambda e: self._interest_open_work())
+
+        self.it_online_box = ttk.Frame(detail)
+        self.it_online_box.grid(row=1, column=0, sticky="nsew")
+        online_actions = ttk.Frame(self.it_online_box)
+        online_actions.pack(side="bottom", fill="x", pady=(6, 0))
+        self.it_fetch_btn = self._button(online_actions, "it_fetch", self._interest_fetch,
+                                         style="Accent.TButton", width=0)
+        self.it_fetch_btn.pack(side="left")
+        self.it_order_var = tk.StringVar()
+        self.it_order_cmb = ttk.Combobox(online_actions, textvariable=self.it_order_var, width=8,
+                                         state="readonly")
+        self.it_order_cmb.pack(side="left", padx=(6, 0))
+        self.it_order_cmb.bind("<<ComboboxSelected>>", self._interest_pick_order)
+        self.it_open_btn = self._button(online_actions, "it_open_browser", self._interest_open_browser,
+                                        width=0)
+        self.it_open_btn.pack(side="left", padx=6)
+        self.it_reco_tree = self._table(self.it_online_box, (
+            ("title", "it_col_title", 160), ("maker", "it_col_maker", 80),
+            ("meta", "it_col_meta", 62), ("cat", "it_col_site", 56)), height=5)
+
+        self.it_hint_var = tk.StringVar()
+        self.it_hint_lbl = ttk.Label(page, textvariable=self.it_hint_var, style="Hint.TLabel", justify="left")
+        self.it_hint_lbl.grid(row=3, column=0, columnspan=2, sticky="ew", padx=13, pady=(6, 0))
+        self.it_hint_lbl.bind("<Configure>", lambda e: self.it_hint_lbl.configure(wraplength=e.width))
+        self._interest_statics()
+        self._interest_set_view("works")
+
+    def _interest_rules(self):
+        """标签规则；文件在外部被改过（比如手动编辑）就重新读一遍"""
+        path = interest.rules_path()
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = None
+        if self.rules is None or mtime != self._rules_mtime:
+            self.rules = interest.load_rules(path)
+            self._rules_mtime = mtime
+        return self.rules
+
+    def _interest_changed(self):
+        """规则变了：重读规则、给全部记录重算标签、刷新表格"""
+        self.rules = None
+        self._interest_rules()
+        self._interest_retag(force=True)
+        self._interest_refresh()
+
+    def _interest_retag(self, force=False):
+        """给图书馆记录自动补标签（旧记录由此补上）。规则版本和记录内容都没变的不再重算——
+        重算要读译文原文，逐条做一遍在大库里会卡。返回有变化的条数。"""
+        rules = self._interest_rules()
+        changed = 0
+        for entry in self.library["games"]:
+            stamp = (entry.get("translated_at"), entry.get("output"))
+            if not force and self._retagged.get(entry.get("name")) == (self._rules_mtime, stamp):
+                continue
+            changed += interest.retag(entry, rules)
+            self._retagged[entry.get("name")] = (self._rules_mtime, stamp)
+        if changed:
+            self._library_save()
+            self.log(self.T("it_log_retag").format(changed))
+        return changed
+
+    def _interest_sync(self):
+        """每次进入板块：补标签、重扫素材库、刷新表格"""
+        self._interest_retag()
+        if self.shelf_root and os.path.isdir(self.shelf_root):
+            self.shelf = interest.scan_shelf(self.shelf_root)
+        self._interest_refresh()
+
+    def _interest_statics(self):
+        """下拉框文字随语言重填；真实状态存在 it_kind / it_order 里"""
+        self.it_kinds = [(self.T("interest_all_kinds"), None)] + [
+            (self.T("kind_" + kind), kind) for kind in interest.KINDS]
+        self.it_orders = [(self.T("order_" + order), order) for order in catalog.ORDERS]
+        self.it_kind_cmb.configure(values=[label for label, _ in self.it_kinds])
+        self.it_kind_var.set(next((label for label, kind in self.it_kinds if kind == self.it_kind),
+                                  self.it_kinds[0][0]))
+        self.it_order_cmb.configure(values=[label for label, _ in self.it_orders])
+        self.it_order_var.set(next((label for label, order in self.it_orders if order == self.it_order),
+                                   self.it_orders[0][0]))
+        self.it_shelf_var.set(self.shelf_root or self.T("interest_shelf_empty"))
+
+    def _interest_label(self, category, tag):
+        if category == "kind":
+            return self.T("kind_" + tag)
+        if category == "lang":
+            codes = {code: name for name, code in LANGS}
+            source, _, target = tag.partition("\u2192")
+            return f"{codes.get(source, source)} \u2192 {codes.get(target, target)}"
+        return tag
+
+    def _interest_pick_kind(self, event=None):
+        index = self.it_kind_cmb.current()
+        self.it_kind = self.it_kinds[index][1] if 0 <= index < len(self.it_kinds) else None
+        self._interest_refresh()
+
+    def _interest_pick_order(self, event=None):
+        index = self.it_order_cmb.current()
+        self.it_order = (self.it_orders[index][1] if 0 <= index < len(self.it_orders)
+                         else self.it_orders[0][1])
+        self._interest_show_online()
+
+    def _interest_pick_shelf(self):
+        if self.task:
+            messagebox.showwarning("Info", self.T("busy"))
+            return
+        path = filedialog.askdirectory(title=self.T("interest_shelf_title"))
+        if path:
+            self.shelf_root = path
+            mt_config.save_env({"MT_SHELF": path})
+            self._interest_scan()
+
+    def _interest_scan(self):
+        if not os.path.isdir(self.shelf_root or ""):
+            self._interest_pick_shelf()            # 没设过，或文件夹已经不在：重新选
+            return
+        self.shelf = interest.scan_shelf(self.shelf_root)
+        fresh = sum(1 for item in self.shelf if not interest.in_library(item, self.library["games"]))
+        self.log(self.T("it_log_scan").format(len(self.shelf), fresh))
+        self.it_shelf_var.set(self.shelf_root)
+        self._interest_refresh()
+
+    def _interest_set_adult(self):
+        self.it_adult = self.it_adult_var.get()
+        mt_config.save_env({"MT_ADULT": "1" if self.it_adult else ""})
+        self.it_reco.clear()                  # 楼层不同，之前取到的结果不再适用
+        self._interest_show_online()
+
+    def _interest_selected_row(self):
+        """标签表当前选中的那一行（兴趣画像的一行）；没选中 → None"""
+        selected = self.it_tag_tree.selection()
+        return self.it_rows[int(selected[0][2:])] if selected and selected[0][2:].isdigit() else None
+
+    def _interest_selected_work(self):
+        selected = self.it_work_tree.selection()
+        return self.it_works[int(selected[0][1:])] if selected and selected[0][1:].isdigit() else None
+
+    def _interest_refresh(self):
+        """重画标签表，并尽量保持原来选中的那一行"""
+        chosen = self._interest_selected_row()
+        rows = interest.profile(self.library["games"], kind=self.it_kind, label=self._interest_label)
+        listed = {row["tag"] for row in rows if row["category"] == "content"}
+        # 还没有作品的规则标签也列出来：可以据此找素材、取站点推荐
+        for rule in self._interest_rules():
+            if rule["tag"] not in listed and not (rule["kinds"] and self.it_kind
+                                                  and self.it_kind not in rule["kinds"]):
+                rows.append({"tag": rule["tag"], "label": rule["tag"], "category": "content",
+                             "count": 0, "last": ""})
+        self.it_rows = rows
+        tree = self.it_tag_tree
+        for iid in tree.get_children():
+            tree.delete(iid)
+        for i, row in enumerate(rows):
+            tree.insert("", "end", iid=f"it{i}", values=(
+                row["label"], self.T("cat_" + row["category"]), row["count"], row["last"][5:10]))
+        if not rows:
+            tree.insert("", "end", iid="itempty", values=(self.T("it_tags_empty"), "", "", ""))
+        if chosen:
+            for i, row in enumerate(rows):
+                if (row["category"], row["tag"]) == (chosen["category"], chosen["tag"]):
+                    tree.selection_set(f"it{i}")
+                    tree.focus(f"it{i}")
+                    break
+        self._interest_show_works()
+        self._interest_show_online()           # 类型筛选、标签变化都会改变站点推荐的上下文
+
+    def _interest_show_works(self):
+        """右侧「我的作品」：选中标签对应的图书馆记录 + 素材库里还没翻译的同类素材"""
+        row = self._interest_selected_row()
+        entries = self.library["games"]
+        if row:
+            mine = interest.works_with(entries, row)
+            if row["category"] == "content":
+                picks = interest.recommend_local(
+                    self.shelf, entries, [r for r in self._interest_rules() if r["tag"] == row["tag"]],
+                    {row["tag"]: 1}, self.it_kind)
+                shelf = [{"item": pick, "tags": pick["tags"]} for pick in picks if pick["tags"]]
+            else:
+                if row["category"] == "kind":
+                    same = lambda item: item["kind"] == row["tag"]
+                elif row["category"] == "engine":
+                    same = lambda item: mt_config.ENGINES.get(item["engine"], {}).get("name") == row["tag"]
+                else:
+                    same = lambda item: False       # 语言：还没翻译的素材没有语言信息
+                shelf = [{"item": item} for item in self.shelf
+                         if same(item) and not interest.in_library(item, entries)]
+        else:
+            mine = [entry for entry in entries if not self.it_kind or entry.get("kind") == self.it_kind]
+            weights = {r["tag"]: r["count"] for r in interest.profile(entries) if r["category"] == "content"}
+            shelf = [{"item": pick, "tags": pick["tags"]}
+                     for pick in interest.recommend_local(self.shelf, entries, self._interest_rules(),
+                                                          weights, self.it_kind)]
+        self.it_works = [{"entry": entry} for entry in mine] + shelf
+        tree = self.it_work_tree
+        for iid in tree.get_children():
+            tree.delete(iid)
+        for i, work in enumerate(self.it_works):
+            tree.insert("", "end", iid=f"w{i}", values=self._interest_work_values(work))
+        if not self.it_works:
+            empty = self.T("it_works_empty") if row or self.shelf_root else self.T("it_hint_no_shelf")
+            tree.insert("", "end", iid="wempty", values=(empty, "", "", ""))
+        kind, _ = self._interest_context()
+        scope = self.T("kind_" + kind) if self.it_kind else self.T("interest_all_kinds")
+        self.it_detail_var.set(" · ".join(part for part in (scope, row["label"] if row else None) if part))
+
+    def _interest_work_values(self, work):
+        if "entry" in work:
+            entry = work["entry"]
+            state = self.T("it_st_applied" if entry.get("applied") else "it_st_done")
+            tags = "、".join(interest.active_tags(entry))
+            kind = entry.get("kind") or "text"
+        else:
+            item = work["item"]
+            state = self.T("it_st_new")
+            tags = "、".join(work.get("tags") or interest.match_rules(
+                self._interest_rules(), item["name"], "", item["kind"]))
+            kind = item["kind"]
+        label = self.T("kind_" + kind) if kind in interest.KINDS else kind
+        return ((work["entry"] if "entry" in work else work["item"]).get("name", "?"), label, state, tags)
+
+    def _interest_context(self):
+        """当前选择对应的（类型, 检索词）。类型筛选为“全部”时，取该标签下作品最多的类型；
+        图书馆里还没有对应作品时，看素材库里命中该规则的素材。检索词为 None 表示这一项
+        不适合取站点推荐（没选标签，或选的是引擎 / 类型 / 语言）。"""
+        row = self._interest_selected_row()
+        kinds = [self.it_kind] if self.it_kind else []
+        if not kinds and row:
+            tally = {}
+            for entry in interest.works_with(self.library["games"], row):
+                tally[entry.get("kind")] = tally.get(entry.get("kind"), 0) + 1
+            kinds = [kind for kind, _ in sorted(tally.items(), key=lambda pair: -pair[1])]
+            if not kinds and row["category"] == "content":
+                rules = [rule for rule in self._interest_rules() if rule["tag"] == row["tag"]]
+                kinds = sorted({item["kind"] for item in self.shelf
+                                if interest.match_rules(rules, item["name"], "", item["kind"])},
+                               key=interest.KINDS.index)
+        term = None
+        if row and row["category"] == "content":
+            rule = next((rule for rule in self._interest_rules() if rule["tag"] == row["tag"]), None)
+            term = rule["search"] if rule else row["tag"]
+        return (kinds or ["game"])[0], term
+
+    def _interest_set_view(self, view):
+        self.it_view = view
+        (self.it_works_box if view == "works" else self.it_online_box).grid(row=1, column=0, sticky="nsew")
+        (self.it_online_box if view == "works" else self.it_works_box).grid_remove()
+        for button, mine in ((self.it_works_btn, view == "works"), (self.it_online_btn, view == "online")):
+            button.configure(style="Accent.TButton" if mine else "TButton")
+        if view == "works":
+            self.it_hint_var.set(self.T("it_hint_works"))
+            self._interest_show_works()
+        else:
+            self._interest_show_online()
+
+    def _interest_show_online(self):
+        if not hasattr(self, "it_reco_tree"):
+            return
+        kind, term = self._interest_context()
+        rows = [] if kind == "video" else self.it_reco.get((kind, term, self.it_order, self.it_adult), [])
+        self.it_reco_rows = rows
+        tree = self.it_reco_tree
+        for iid in tree.get_children():
+            tree.delete(iid)
+        for i, item in enumerate(rows):
+            meta = item["price"]
+            if item.get("rating") is not None:
+                meta += f"  {item['rating']:.1f}" + (f" ({item['votes']})" if item.get("votes") is not None else "")
+            tree.insert("", "end", iid=f"rc{i}", values=(item["title"], item["maker"], meta, item["category"]))
+        if not rows:
+            empty = ("it_reco_empty" if term else
+                     "it_reco_offline" if kind == "video" else "it_pick_tag")
+            tree.insert("", "end", iid="rcempty", values=(self.T(empty), "", "", ""))
+        if self.it_view == "online":
+            hint = self.T("it_hint_online")
+            self.it_hint_var.set(hint + " " + self.T("it_hint_video") if kind == "video" else hint)
+
+    def _interest_fetch(self):
+        """取站点推荐：联网在后台线程里做，结果经消息队列回到界面。只取文字。"""
+        if self.task:
+            return
+        kind, term = self._interest_context()
+        if not term:
+            messagebox.showinfo("Info", self.T("it_pick_tag"))
+            return
+        key = (kind, term, self.it_order, self.it_adult)
+        if key in self.it_reco or kind == "video":
+            return                               # 已经取过 / 这个类型没有应用内列表
+        if self.it_cache is None:
+            self.it_cache = catalog.Cache()
+        cache, adult, order = self.it_cache, self.it_adult, self.it_order
+        self._set_stage("reco_loading")
+
+        def worker():
+            try:
+                items, errors, _ = catalog.cached_fetch(cache, kind, term, adult, order)
+            except Exception:                    # 兜底：任何异常都变成界面上的失败提示
+                items, errors = [], [traceback.format_exc()[-400:]]
+            self.q.put(("reco", (key, items, errors)))
+
+        self._start_worker("reco", worker)
+
+    def _interest_open_browser(self):
+        """选中了推荐条目就打开该作品页，否则打开检索页。这是唯一会调出浏览器的地方，
+        浏览器里会显示封面，所以只放在按钮上，不绑双击。"""
+        kind, term = self._interest_context()
+        selected = self.it_reco_tree.selection()
+        item = self.it_reco_rows[int(selected[0][2:])] if selected and selected[0][2:].isdigit() else None
+        url = item["url"] if item else catalog.search_url(kind, term, self.it_adult, self.it_order)
+        if not url:
+            messagebox.showinfo("Info", self.T("it_reco_offline" if term else "it_pick_tag"))
+            return
+        webbrowser.open(url)
+
+    def _interest_add_tag(self):
+        work = self._interest_selected_work()
+        if not work or "entry" not in work:
+            messagebox.showinfo("Info", self.T("it_need_library_work"))
+            return
+        entry = work["entry"]
+        answer = simpledialog.askstring(self.T("it_add_tag_title").format(entry.get("name", "")),
+                                        self.T("it_add_tag_prompt"), parent=self.root)
+        tags = [t.strip() for t in re.split(r"[,，、;；\n]+", answer or "") if t.strip()]
+        if not tags:
+            return
+        entry.setdefault("tags", {}).update((tag, "manual") for tag in tags)
+        self._library_save()
+        self._interest_refresh()
+
+    def _interest_del_tag(self):
+        work, row = self._interest_selected_work(), self._interest_selected_row()
+        if not work or "entry" not in work or not row or row["category"] != "content":
+            messagebox.showinfo("Info", self.T("it_need_tag_and_work"))
+            return
+        tags = work["entry"].setdefault("tags", {})
+        if row["tag"] in tags:
+            tags[row["tag"]] = "off"           # 记成“关掉”：下次自动重算不会再加回来
+            self._library_save()
+            self._interest_refresh()
+
+    def _interest_translate(self):
+        work = self._interest_selected_work()
+        if not work or "item" not in work:
+            messagebox.showinfo("Info", self.T("it_need_shelf_item"))
+            return
+        self.on_drop(work["item"]["path"])     # 走既有的识别 → 提取流程，会切到对应板块
+
+    def _interest_open_work(self):
+        work = self._interest_selected_work()
+        if not work:
+            return
+        if "item" in work:
+            self._interest_translate()
+        elif os.path.isdir(work["entry"].get("game_path") or ""):
+            os.startfile(work["entry"]["game_path"])
+
+    def _interest_rules_dialog(self):
+        win = tk.Toplevel(self.root)
+        win.title(self.T("it_rule_title"))
+        win.geometry("680x380")
+        win.transient(self.root)
+        panel = ttk.Frame(win, padding=10)
+        panel.pack(fill="both", expand=True)
+        buttons = ttk.Frame(panel)
+        buttons.pack(side="bottom", fill="x", pady=(8, 0))
+        tree = self._table(panel, (("tag", "it_col_rule_tag", 140), ("kw", "it_col_rule_kw", 300),
+                                   ("search", "it_col_rule_search", 150)), height=9)
+        index_of = lambda: int(tree.selection()[0][1:]) if tree.selection() else None   # noqa: E731
+
+        def redraw():
+            for iid in tree.get_children():
+                tree.delete(iid)
+            for i, rule in enumerate(self._interest_rules()):
+                tree.insert("", "end", iid=f"r{i}", values=(
+                    rule["tag"], ", ".join(rule["keywords"]), rule["search"]))
+
+        def remove():
+            index = index_of()
+            if index is None:
+                return
+            rules = self._interest_rules()
+            rules.pop(index)
+            interest.save_rules(rules)
+            self._interest_changed()
+            redraw()
+
+        ttk.Button(buttons, text=self.T("it_rule_add"),
+                   command=lambda: self._interest_rule_form(win, None, redraw)).pack(side="left")
+        ttk.Button(buttons, text=self.T("it_rule_edit"),
+                   command=lambda: index_of() is not None and self._interest_rule_form(
+                       win, index_of(), redraw)).pack(side="left", padx=6)
+        ttk.Button(buttons, text=self.T("it_rule_del"), command=remove).pack(side="left")
+        ttk.Button(buttons, text=self.T("it_rule_close"), command=win.destroy).pack(side="right")
+        redraw()
+
+    def _interest_rule_form(self, owner, index, on_save):
+        """新增（index=None）或编辑第 index 条规则。对话框里的文字不登记进语言切换：
+        对话框关掉后那些控件就不存在了。"""
+        old = dict(self._interest_rules()[index]) if index is not None else {
+            "tag": "", "keywords": [], "search": ""}
+        form = tk.Toplevel(owner)
+        form.title(self.T("it_rule_form_edit" if index is not None else "it_rule_form_new"))
+        form.transient(owner)
+        form.columnconfigure(1, weight=1)
+        tag = tk.StringVar(value=old["tag"])
+        ttk.Label(form, text=self.T("it_rule_tag")).grid(row=0, column=0, sticky="w", padx=10, pady=(10, 4))
+        ttk.Entry(form, textvariable=tag, width=34).grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        ttk.Label(form, text=self.T("it_rule_kw")).grid(row=1, column=0, sticky="nw", padx=10, pady=4)
+        words = tk.Text(form, width=42, height=5)
+        words.insert("1.0", "\n".join(old["keywords"]))
+        words.grid(row=1, column=1, sticky="ew", padx=(0, 10))
+        ttk.Label(form, text=self.T("it_rule_kw_hint"), wraplength=340, justify="left").grid(
+            row=2, column=1, sticky="w", pady=(2, 0))
+        ttk.Label(form, text=self.T("it_rule_search")).grid(row=3, column=0, sticky="w", padx=10, pady=4)
+        search = tk.StringVar(value=old["search"])
+        ttk.Entry(form, textvariable=search, width=34).grid(row=3, column=1, sticky="ew", padx=(0, 10))
+
+        def save():
+            fresh = interest.normalize_rule({
+                "tag": tag.get(), "search": search.get(), "kinds": old.get("kinds") or [],
+                "keywords": re.split(r"[,，、;；\n]+", words.get("1.0", "end"))})
+            rules = self._interest_rules()
+            problem = ("it_rule_need" if not fresh["tag"] or not fresh["keywords"] else
+                       "it_rule_dup" if any(i != index and r["tag"] == fresh["tag"]
+                                            for i, r in enumerate(rules)) else None)
+            if problem:
+                messagebox.showwarning(self.T("error"), self.T(problem), parent=form)
+                return
+            if index is None:
+                rules.append(fresh)
+            else:
+                rules[index] = fresh
+            interest.save_rules(rules)
+            self._interest_changed()
+            on_save(fresh)
+            form.destroy()
+
+        actions = ttk.Frame(form)
+        actions.grid(row=4, column=0, columnspan=2, sticky="e", padx=10, pady=10)
+        ttk.Button(actions, text=self.T("it_save"), command=save).pack(side="left")
+        ttk.Button(actions, text=self.T("it_cancel"), command=form.destroy).pack(side="left", padx=6)
+        form.bind("<Escape>", lambda e: form.destroy())
+
+    def _interest_candidates(self):
+        """候选词 = 素材名里反复出现的词 + 正文里反复出现的片假名词，去掉词表已经覆盖的"""
+        taken = {rule["tag"] for rule in self._interest_rules()}
+        taken |= {word for rule in self._interest_rules() for word in rule["keywords"]}
+        entries = self.library["games"]
+        found = dict(interest.mine_names(
+            [g.get("name", "") for g in entries] + [item["name"] for item in self.shelf]))
+        for term, count in interest.mine_texts([interest.entry_text(g) for g in entries]):
+            found.setdefault(term, count)
+        return sorted(((t, c) for t, c in found.items() if t not in taken and t.lower() not in taken),
+                      key=lambda pair: (-pair[1], pair[0]))
+
+    def _interest_candidates_dialog(self):
+        rows = self._interest_candidates()
+        win = tk.Toplevel(self.root)
+        win.title(self.T("it_cand_title"))
+        win.geometry("420x400")
+        win.transient(self.root)
+        panel = ttk.Frame(win, padding=10)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text=self.T("it_cand_hint"), wraplength=380, justify="left").pack(
+            anchor="w", pady=(0, 8))
+        buttons = ttk.Frame(panel)
+        buttons.pack(side="bottom", fill="x", pady=(8, 0))
+        tree = self._table(panel, (("cand", "it_cand_col", 240), ("n", "it_cand_n", 80)), height=10)
+        tree.configure(selectmode="extended")
+        for i, (term, count) in enumerate(rows):
+            tree.insert("", "end", iid=f"c{i}", values=(term, count))
+        if not rows:
+            tree.insert("", "end", iid="cempty", values=(self.T("it_cand_empty"), ""))
+
+        def adopt():
+            picked = [rows[int(i[1:])] for i in tree.selection() if i[1:].isdigit()]
+            if not picked:
+                return
+            rules = self._interest_rules()
+            rules.extend({"tag": term, "keywords": [term]} for term, _ in picked)
+            interest.save_rules(rules)
+            self.log(self.T("it_log_adopt").format(len(picked)))
+            self._interest_changed()
+            win.destroy()
+
+        adopt_btn = ttk.Button(buttons, text=self.T("it_cand_adopt"), command=adopt)
+        adopt_btn.pack(side="left")
+        adopt_btn.state(["disabled"] if not rows else ["!disabled"])
+        ttk.Button(buttons, text=self.T("it_rule_close"), command=win.destroy).pack(side="left", padx=6)
 
     def _build_settings(self, page, env):
         settings = self._section(page, "api_frame")
@@ -1774,11 +2505,13 @@ class App:
         self.lib_del_btn = self._button(actions, "lib_del", self.lib_delete)
         for button in (self.lib_open_game_btn, self.lib_open_out_btn, self.lib_del_btn):
             button.pack(side="left", padx=(0, 6))
-        self.lib_tree = self._table(page, (("name", "lib_col_name", 170),
-                                          ("engine", "lib_col_engine", 115),
-                                          ("count", "lib_col_count", 60),
-                                          ("status", "lib_col_status", 120),
-                                          ("date", "lib_col_date", 120)), height=6)
+        # 最小窗口下表格宽约 600px：六列合计控制在 560 以内，多出来的宽度由各列均分
+        self.lib_tree = self._table(page, (("name", "lib_col_name", 130),
+                                          ("tags", "lib_col_tags", 112),
+                                          ("engine", "lib_col_engine", 78),
+                                          ("status", "lib_col_status", 104),
+                                          ("count", "lib_col_count", 42),
+                                          ("date", "lib_col_date", 92)), height=6)
         self._library_refresh()
 
     def _build_review(self, page):
@@ -1856,7 +2589,9 @@ class App:
                                          "Treeview") or self.nb.index(self.nb.select()) \
                 not in _TRANSLATE_PAGES:
             return
-        if self.src_file and not self.task:
+        index = self.nb.index(self.nb.select())
+        matching_page = index == 0 or (self.game_path and index == self._engine_page())
+        if self.src_file and not self.task and matching_page:
             self.start()
             return "break"
 
@@ -1890,7 +2625,8 @@ class App:
         self.log_toggle_btn.configure(text=self.T("log_close" if self.log_visible else "log_open"))
         for i, key in enumerate(("log_copy", "log_select_all", "log_clear")):
             self._log_menu.entryconfigure(i, label=self.T(key))
-        for tree in (self.engine_tree, self.lib_tree, self.rv_tree):
+        for tree in (self.engine_tree, self.lib_tree, self.rv_tree, self.it_tag_tree,
+                     self.it_work_tree, self.it_reco_tree):
             for column, key in tree.heading_keys:
                 tree.heading(column, text=self.T(key))
         for key, engine in mt_config.ENGINES.items():
@@ -1904,6 +2640,11 @@ class App:
         self._library_refresh()
         self._review_status()
         self.rv_dirty_var.set(self.T("rv_dirty").format(self.review_dirty) if self.review_dirty else "")
+        self._interest_statics()                 # 下拉框文字、素材库占位提示
+        self._interest_refresh()
+        self._interest_show_online()
+        if self.it_view == "works":
+            self.it_hint_var.set(self.T("it_hint_works"))
 
     def log(self, msg):
         self.q.put(("log", msg))
@@ -1990,8 +2731,10 @@ class App:
 
     def _update_game_label(self):
         engine = mt_config.ENGINES.get(self.game_engine, {}).get("name", self.T("g_unknown"))
-        self.g_engine_var.set(self.T("g_engine").format(engine))
-        self.g_path_var.set(self.game_path or self.T("game_empty"))
+        current = self._engine_kind()
+        for kind, (engine_var, path_var) in self._input_labels.items():
+            engine_var.set(self.T("g_engine").format(engine if kind == current else self.T("g_unknown")))
+            path_var.set((self.game_path if kind == current else None) or self.T("game_empty"))
         if self.game_engine in getattr(self, "_recognition_hosts", {}):
             key = "media_source" if self.game_engine == "media" else "comic_source"
             self.recognition_label.configure(text=self.T(key))
@@ -2004,26 +2747,30 @@ class App:
 
     def _update_actions(self):
         idle = self.task is None
+        current = self._engine_kind()
+        game, media, comic = current == "game", current == "media", current == "comic"
         ready_src = idle and self.src_file and self.game_path
         ready_input = idle and self.game_path and self.game_extract_script
         ready_apply = idle and self.game_path and self.apply_script
         states = (
             (self.start_btn, idle and self.src_file),
-            (self.g_translate_btn, ready_src),
-            (self.media_translate_btn, ready_src),
-            (self.comic_translate_btn, ready_src),
+            (self.g_translate_btn, ready_src and game),
+            (self.media_translate_btn, ready_src and media),
+            (self.comic_translate_btn, ready_src and comic),
             (self.cancel_btn, self.task == "translate" and not self.cancel.is_set()),
             (self.open_btn, idle and self.out_file),
-            (self.g_extract_btn, ready_input),
-            (self.media_extract_btn, ready_input),
-            (self.comic_extract_btn, ready_input),
-            (self.apply_btn, ready_apply),
-            (self.media_apply_btn, ready_apply),
-            (self.comic_apply_btn, ready_apply),
-            (self.mtool_btn, idle),
+            (self.g_extract_btn, ready_input and game),
+            (self.media_extract_btn, ready_input and media),
+            (self.comic_extract_btn, ready_input and comic),
+            (self.apply_btn, ready_apply and game),
+            (self.media_apply_btn, ready_apply and media),
+            (self.comic_apply_btn, ready_apply and comic),
+            (self.mtool_btn, idle and game),
         )
         for button, enabled in states:
             button.configure(state="normal" if enabled else "disabled")
+        if getattr(self, "it_fetch_btn", None) is not None:    # 站点推荐是后台任务，同样排队
+            self.it_fetch_btn.configure(state="normal" if idle else "disabled")
 
     def _start_worker(self, task, target, *args):
         self.task = task
@@ -2042,6 +2789,11 @@ class App:
         check_dependency = {"unity": self._check_and_install_unitypy,
                             "media": self._check_and_install_fw,
                             "comic": self._check_and_install_comic}.get(self.game_engine)
+        if self.game_engine == "media" and os.path.isfile(self.game_path):
+            sibling = os.path.splitext(self.game_path)[0] + ".srt"
+            if os.path.isfile(sibling):
+                self._run_extractor(sibling, mt_config.engine_extractor("subtitle"))
+                return
         if check_dependency and not check_dependency():
             return
         self._run_extractor(self.game_path, self.game_extract_script)
@@ -2276,7 +3028,7 @@ class App:
                              + "\n".join(outputs or cap.tail(3)))
 
         args = [game_path]
-        if self.game_engine in ("media", "comic"):
+        if script in ("engines/media_extract.py", "engines/comic_extract.py"):
             args.extend(("--source-language", dict(LANGS)[self.sl_var.get()]))
         self._run_engine_script(script, args, "extract", find_output)
 
@@ -2414,7 +3166,10 @@ class App:
             self._offer_apply(trfile)
 
     def _offer_apply(self, trfile):
-        if messagebox.askyesno(self.T("g_apply"), self.T("apply_confirm").format(
+        kind = self._engine_kind()
+        action, confirm = ("g_apply", "apply_confirm") if kind == "game" else (
+            f"{kind}_apply", f"{kind}_apply_confirm")
+        if messagebox.askyesno(self.T(action), self.T(confirm).format(
                 os.path.basename(trfile), self.game_path)):
             self._run_applier(self.game_path, trfile, self.apply_script)
 
@@ -2490,13 +3245,25 @@ class App:
             self.log(f"[applied] {payload}")
             self.library_mark_applied(payload)
             self.barvar.set(100)
-            self._set_stage("applied", tone="ok")
-            messagebox.showinfo(self.T("applied"), payload)
+            engine = self._engine_kind()
+            done = "applied" if engine == "game" else f"{engine}_applied"
+            self._set_stage(done, tone="ok")
+            messagebox.showinfo(self.T(done), payload)
         elif kind == "mtool_done":
             self.barvar.set(100)
             self._set_stage("exported", tone="ok")
             if payload:
                 messagebox.showinfo(self.T("g_mtool"), self.T("g_mtool_ok").format(*payload))
+        elif kind == "reco":
+            key, items, errors = payload
+            for error in errors:
+                self.log("[reco] " + error)
+            if items:
+                self.it_reco[key] = items
+                self._set_stage("reco_done", len(items), tone="ok")
+            else:
+                self._set_stage("reco_failed", tone="err")
+            self._interest_show_online()
         elif kind == "cancelled":
             self._set_stage("cancelled", tone="hint")
             self.log(self.T("log_cancelled"))

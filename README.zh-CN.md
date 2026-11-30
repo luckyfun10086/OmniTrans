@@ -87,17 +87,20 @@ AI 模式**一次请求批量翻 24 条**（带 id 对齐的 JSON、等长校验
 
 ## 桌面工作台
 
-运行 `启动机翻上位机.bat` 或 `python mt_gui.py`。左侧可切换五个页面。
+运行 `启动机翻上位机.bat` 或 `python mt_gui.py`。左侧可切换八个页面。
 
 1. **快速翻译**。拖入 MTool 导出的 JSON 或引擎提取的 JSON，也可点击「选择文件」。设置源语言和目标语言后点击「开始翻译」。
-2. **游戏汉化**。拖入或选择游戏目录、EXE、字幕、音视频或漫画。识别后可提取文本、翻译、导入游戏或导出 MTool JSON。导入时使用当前译文，也可选择已有的译文文件。
-3. **设置**。配置翻译接口和投放区背景图。背景图使用 Pillow。
-4. **图书馆**。翻译完成后自动收录，可查看导入状态、打开游戏或译文所在目录。
-5. **译文微调**。搜索原文或译文，双击条目或按 Enter 编辑，再保存到原译文文件。
+2. **游戏汉化**。选择游戏目录或 EXE，识别后可提取文本、翻译、导入游戏或导出 MTool JSON。导入时可使用当前译文或选择已有译文。
+3. **音视频听译**。可打开视频、音频、字幕或素材目录。可直接加载 SRT、VTT、ASS 或 SSA。音视频优先复用同名 SRT，缺少字幕的文件用本地 faster-whisper 听译。校对后点「导出字幕」，在原字幕旁生成带语言后缀的文件。
+4. **漫画翻译**。可打开图片文件夹或 CBZ。CBR 和 CB7 可先解包为图片。OCR 提取气泡文字，翻译后点「嵌字并导出」，生成同级的 `名称.zh/` 或 `名称.zh.cbz`。
+5. **感兴趣**。每次翻译入馆时按标签规则自动打标签（规则词表保存在本地 `interest_tags.json`，仓库不预置内容；点「候选标签」可从素材名和译文中采纳高频词）。选中标签可查看同类作品和素材库里还没翻译的内容；再点「站点推荐」按标签读取 DLsite 的纯文字检索结果（默认全年龄楼层，「包含成人向目录」开关可切换；视频类只在浏览器打开检索页）。列表只有文字和链接，不含封面。
+6. **设置**。配置翻译接口和投放区背景图。背景图使用 Pillow。
+7. **图书馆**。翻译完成后自动收录（含类型与标签列），可查看导入状态、打开游戏或译文所在目录。
+8. **译文微调**。搜索原文或译文，双击条目或按 Enter 编辑，再保存到原译文文件。
 
-底部进度和日志在五个页面都可查看。翻译可取消并断点续翻。游戏译文生成后会提示是否导入。侧栏的语言和主题偏好保存到 `.env`，首次启动默认浅色。
+底部进度和日志在八个页面都可查看。翻译可取消并断点续翻。游戏译文生成后会提示是否导入。侧栏的语言和主题偏好保存到 `.env`，首次启动默认浅色。
 
-按 Ctrl+1 至 Ctrl+5 切换页面，Ctrl+O 选择文件，Ctrl+Shift+O 选择文件夹。源码运行时可安装 `tkinterdnd2` 启用拖放。
+按 Ctrl+1 至 Ctrl+8 切换页面，Ctrl+O 选择文件，Ctrl+Shift+O 选择文件夹。源码运行时可安装 `tkinterdnd2` 启用拖放。
 
 > 重新打包（引擎脚本以数据文件形式打入 exe，`--add-data` 各项不可省略）：
 ```powershell
@@ -173,7 +176,7 @@ Bob               不写 = 号则保持英文原样
 | **Unity**（TextAsset 剧本 / MonoBehaviour 内嵌文本 / Addressables・Localization 字符串表 Bundle） | `*_Data` + `StreamingAssets/**/*.bundle` | ✅ 支持（依赖 UnityPy，GUI 首次使用自动弹窗安装；不支持编译进 DLL 的字符串） |
 | **字幕文件**（.srt / .ass / .vtt） | 任意含字幕文件的目录 | ✅ 支持——台词去重、时间轴完整保留，输出 `原名.zh.srt`（非破坏，不动原文件） |
 | **音视频**（无字幕） | `.mp4` `.mkv` `.ts` 等 / `.mp3` `.m4a` 等 | ✅ 支持——本地 Whisper 听译（faster-whisper）先生成 `.srt` 再走字幕链路；已有同名 `.srt` 直接复用，绝不重复听译 |
-| **漫画**（图片文件夹 / `.cbz`） | 页图文件夹（含 `ch_001/` 子目录结构）、`.cbz`/`.cbr`/`.cb7` | ✅ 支持——本地 OCR（[rapidocr-onnxruntime](https://github.com/RapidAI/RapidOCR)）→ 机翻 → Pillow 嵌字（竖长框自动竖排、字号自适应）；输出到同级 `原名.zh/` 文件夹或 `原名.zh.cbz`，原文件不动 |
+| **漫画**（图片文件夹 / `.cbz`） | 页图文件夹（含 `ch_001/` 子目录结构）、`.cbz` | ✅ 支持——本地 OCR（[rapidocr-onnxruntime](https://github.com/RapidAI/RapidOCR)）→ 机翻 → Pillow 嵌字（竖长框自动竖排、字号自适应）；输出到同级 `原名.zh/` 文件夹或 `原名.zh.cbz`，原文件不动 |
 
 可识别但暂不支持：SiglusEngine（Key 社）、ExHIBIT、
 NScripter、EXSTIA——拖入即提示引擎名称与替代方案。
@@ -323,7 +326,7 @@ python engines/subtitle_apply.py <目录> <名>_extracted_translated.json   # ep
 - 打包版通过 PATH 中的 Python 3.10+ 运行听译和漫画 OCR。GUI 可在首次使用时安装 `faster-whisper`（约 150MB）。
 - 模型：首次听译自动下载并缓存（默认 `small` ≈ 244MB）；`.env` 里 `MT_ASR_MODEL`
   可换 tiny～large-v3；HuggingFace 下载慢可设环境变量 `HF_ENDPOINT=https://hf-mirror.com`
-- 在游戏汉化页可选择「听译语言」。选择「日本語」时会保留稍长的语音边缘，帮助识别停顿附近的轻读音节。命令行可用 `python engines/media_extract.py "视频.mp4" --source-language ja`，省略语言选项时读取 `.env` 的 `MT_SL`（默认自动识别）。
+- 在音视频听译页可选择「听译语言」。选择「日本語」时会保留稍长的语音边缘，帮助识别停顿附近的轻读音节。命令行可用 `python engines/media_extract.py "视频.mp4" --source-language ja`，省略语言选项时读取 `.env` 的 `MT_SL`（默认自动识别）。
 - 要重新听译时，把媒体复制到没有同名 `.srt` 的目录再提取。桌面端输出独立字幕文件。
 
 ### 漫画（图片文件夹 / CBZ）
@@ -341,7 +344,7 @@ python engines/subtitle_apply.py <目录> <名>_extracted_translated.json   # ep
   字体自动取系统 CJK 字体，`.env` 里 `MT_FONT` 可指定
 - **日漫（竖排）**：装 [manga-ocr](https://github.com/kha-white/manga-ocr)
   （`pip install manga-ocr`，含 PyTorch 约 700MB + 模型约 440MB）——检测仍用
-  RapidOCR，日文候选气泡由 Manga OCR 复读。在游戏汉化页选择「日本語」可启用日文识别流程。命令行可用 `python engines/comic_extract.py "漫画.cbz" --source-language ja`。
+  RapidOCR，日文候选气泡由 Manga OCR 复读。在漫画翻译页选择「日本語」可启用日文识别流程。命令行可用 `python engines/comic_extract.py "漫画.cbz" --source-language ja`。
   `.env` 的 `MT_COMIC_OCR=auto` 会在日文或自动语言模式下尝试已安装的 Manga OCR，也可指定 `manga` 或 `rapid`。专用模型无法运行时会记录原因并继续使用 RapidOCR。
 
 ### SRPG Studio 游戏专用流程

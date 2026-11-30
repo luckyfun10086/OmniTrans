@@ -100,6 +100,9 @@ class WorkspaceTest(unittest.TestCase):
             ("g_extract_btn", "g_translate_btn", "apply_btn", "mtool_btn", "engine_tree"),
             ("media_extract_btn", "media_translate_btn", "media_apply_btn", "media_dep_lbl"),
             ("comic_extract_btn", "comic_translate_btn", "comic_apply_btn", "comic_dep_lbl"),
+            ("it_shelf_btn", "it_scan_btn", "it_kind_cmb", "it_rules_btn", "it_cand_btn", "ck_it_adult",
+             "it_tag_tree", "it_works_btn", "it_online_btn", "it_work_tree", "it_add_btn", "it_del_btn",
+             "it_go_btn", "it_hint_lbl"),
             ("type_cmb", "save_btn"),
             ("lib_tree", "lib_open_game_btn", "lib_open_out_btn", "lib_del_btn"),
             ("rv_tree", "rv_search", "rv_load_btn", "rv_pick_btn", "rv_save_btn"),
@@ -121,14 +124,14 @@ class WorkspaceTest(unittest.TestCase):
                             for attr in ("theme_btn", "lang_btn", "bar", "lbl_stage", "cancel_btn",
                                          "log_toggle_btn", "logbox", *controls):
                                 self.assert_control_visible(getattr(app, attr))
-                            if page == 4:
+                            if page == 5:
                                 settings = self.root.nametowidget(app.nb.select())
                                 for key in ("bg_pick", "bg_clear"):
                                     self.assert_control_visible(self.button_named(settings, key))
 
     def test_preferences_survive_theme_and_language_switches(self):
         app = self.app
-        self.select_page(4)
+        self.select_page(5)
         selected = app.nb.select()
         self.assertTrue(app.model_entry.instate(["disabled"]))
         app.type_var.set("AI · OpenAI")
@@ -263,12 +266,15 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(app.nb.index(app.nb.select()), 2)
         self.assert_control_visible(app.recognition_language_cmb)
         self.assertIn(app.sl_var.get(), self.dialogs["askyesno"].call_args.args[1])
+        self.assertTrue(app.g_extract_btn.instate(["disabled"]))
+        self.assertTrue(app.comic_extract_btn.instate(["disabled"]))
+        self.assertEqual(app.media_apply_btn.cget("text"), app.T("media_apply"))
 
         app.recognition_language_cmb.set("日本語")
         self.assertEqual(app.sl_var.get(), "日本語")
         with patch.object(app, "_check_and_install_fw", return_value=True), \
                 patch.object(app, "_run_engine_script") as launch:
-            app.g_extract_btn.invoke()
+            app.media_extract_btn.invoke()
         self.assertEqual(launch.call_args.args[:3], ("engines/media_extract.py",
                          [str(media), "--source-language", "ja"], "extract"))
 
@@ -286,13 +292,44 @@ class WorkspaceTest(unittest.TestCase):
         self.root.update()
         self.assertEqual(app.game_engine, "comic")
         self.assertEqual(app.nb.index(app.nb.select()), 3)
+        self.assertTrue(app.g_extract_btn.instate(["disabled"]))
+        self.assertTrue(app.media_extract_btn.instate(["disabled"]))
+        self.assertEqual(app.comic_apply_btn.cget("text"), app.T("comic_apply"))
         self.assert_control_visible(app.recognition_language_cmb)
         app.recognition_language_cmb.set("日本語")
         with patch.object(app, "_check_and_install_comic", return_value=True), \
                 patch.object(app, "_run_engine_script") as launch:
-            app.g_extract_btn.invoke()
+            app.comic_extract_btn.invoke()
         self.assertEqual(launch.call_args.args[:3], ("engines/comic_extract.py",
                          [str(comic), "--source-language", "ja"], "extract"))
+
+    def test_standalone_subtitle_uses_media_page_without_requiring_whisper(self):
+        app = self.app
+        subtitle = self.storage / "video.srt"
+        subtitle.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello\n", encoding="utf-8")
+        app.on_drop(str(subtitle))
+        self.root.update()
+        self.assertEqual(app.game_engine, "subtitle")
+        self.assertEqual(app.nb.index(app.nb.select()), 2)
+        self.assertTrue(app.media_extract_btn.instate(["!disabled"]))
+        self.assertTrue(app.apply_btn.instate(["disabled"]))
+        self.assertTrue(app.comic_apply_btn.instate(["disabled"]))
+        self.assertFalse(app.recognition_language_cmb.winfo_ismapped())
+        self.assertEqual(app._input_labels["media"][1].get(), str(subtitle))
+        self.assertEqual(app._input_labels["game"][1].get(), app.T("game_empty"))
+        with patch.object(app, "_check_and_install_fw") as dependency, \
+                patch.object(app, "_run_engine_script") as launch:
+            app.media_extract_btn.invoke()
+        dependency.assert_not_called()
+        self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py", [str(subtitle)], "extract"))
+        media = subtitle.with_suffix(".mp4")
+        media.touch()
+        app.on_drop(str(media))
+        with patch.object(app, "_check_and_install_fw") as dependency, \
+                patch.object(app, "_run_engine_script") as launch:
+            app.media_extract_btn.invoke()
+        dependency.assert_not_called()
+        self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py", [str(subtitle)], "extract"))
 
     def test_japanese_comic_checks_optional_ocr_even_with_required_packages_present(self):
         app = self.app
@@ -429,7 +466,7 @@ class WorkspaceTest(unittest.TestCase):
         app = self.app
         source = self.storage / "fixture background.png"
         Image.new("RGB", (96, 64), (47, 85, 111)).save(source)
-        self.select_page(4)
+        self.select_page(5)
         settings = self.root.nametowidget(app.nb.select())
         with patch.object(mt_gui.filedialog, "askopenfilename", return_value=str(source)):
             self.button_named(settings, "bg_pick").invoke()
@@ -441,7 +478,7 @@ class WorkspaceTest(unittest.TestCase):
         self.wait_for(lambda: bool(app.drop.find_all()))
         self.assert_control_visible(app.drop)
 
-        self.select_page(4)
+        self.select_page(5)
         self.button_named(settings, "bg_clear").invoke()
         self.select_page(0)
         self.assertNotIn("MT_BG", mt_config.load_env())
@@ -459,7 +496,7 @@ class WorkspaceTest(unittest.TestCase):
         created = source.stat()
         os.utime(unrelated, ns=(created.st_atime_ns, created.st_mtime_ns + 1_000_000_000))
         app.out_file = str(source)
-        self.select_page(6)
+        self.select_page(7)
         app.rv_load_btn.invoke()
         self.assertEqual(app.review_path, str(source))
         app.rv_search_var.set("morning")
@@ -493,6 +530,265 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(app.review_path, str(unrelated))
         self.assertEqual(app.review_data, [["Unrelated entry", "另外的译文"]])
         self.dialogs["showerror"].assert_not_called()
+
+    # ---------- 感兴趣：标签 / 作品 / 站点推荐 ----------
+
+    def write_rule(self, tag="迷宫", keywords=("迷宫",), search=None):
+        mt_config.save_env({})                       # 确保 storage 是当前 base_dir
+        import interest
+        rules = interest.load_rules()
+        rules.append({"tag": tag, "keywords": list(keywords),
+                      "search": search or tag, "kinds": ["game"]})
+        interest.save_rules(rules)
+        return rules
+
+    def translated_entry(self, name="迷宫物语"):
+        """给 app.library 塞一条已翻译记录：译文文件里有两次关键词，能被规则命中"""
+        source = self.storage / f"{name}_extracted_translated.json"
+        source.write_text(json.dumps({"欢迎来到迷宫。": "", "迷宫的出口": ""},
+                                     ensure_ascii=False), encoding="utf-8")
+        app = self.app
+        app.game_path = str(self.storage / name)
+        app.game_engine = "kirikiri"
+        app.sl_var.set("日本語")
+        app.library_add(str(source), 2, 0)
+        app.game_path = app.game_engine = None
+        return app.library["games"][0]
+
+    def select_tag_row(self, app, category, tag):
+        for iid in app.it_tag_tree.get_children():
+            values = app.it_tag_tree.item(iid, "values")
+            if values[0] == tag and values[1] == app.T("cat_" + category):
+                app.it_tag_tree.selection_set(iid)
+                app.it_tag_tree.focus(iid)
+                app.root.update()
+                return iid
+        self.fail(f"no tag row {category}/{tag}")
+
+    def test_interest_page_tags_tagging_and_manual_edit(self):
+        app = self.app
+        self.write_rule()
+        entry = self.translated_entry()
+        self.assertEqual(entry["kind"], "game")
+        self.assertEqual(entry["sl"], "ja")
+        self.assertEqual(entry["tl"], "zh-CN")
+
+        shelf = self.storage / "shelf"
+        (shelf / "迷宫新坑" / "data").mkdir(parents=True)
+        (shelf / "迷宫新坑" / "data" / "Map001.json").write_text("{}", encoding="utf-8")
+        with patch.object(mt_gui.filedialog, "askdirectory", return_value=str(shelf)):
+            app.it_shelf_btn.invoke()
+        self.assertEqual(app.shelf_root, str(shelf))
+        self.assertEqual(mt_config.load_env().get("MT_SHELF"), str(shelf))
+
+        app.nb.select(app._page_index("tab_interest"))
+        self.root.update()
+        self.assertTrue(app.g_extract_btn.instate(["disabled"]))      # 游戏页按钮让位给兴趣页
+        tags = {app.it_tag_tree.item(i, "values")[0]
+                for i in app.it_tag_tree.get_children() if i != "itempty"}
+        self.assertIn("迷宫", tags)
+
+        row = self.select_tag_row(app, "content", "迷宫")
+        works = {app.it_work_tree.item(i, "values")[0]: (i, app.it_work_tree.item(i, "values"))
+                 for i in app.it_work_tree.get_children() if i != "wempty"}
+        self.assertIn("迷宫物语", works)                               # 图书馆里的作品
+        self.assertEqual(works["迷宫物语"][1][2], app.T("it_st_done"))
+        self.assertIn("迷宫新坑", works)                              # 素材库里未翻译的同类
+        self.assertEqual(works["迷宫新坑"][1][2], app.T("it_st_new"))
+        self.assertEqual(works["迷宫新坑"][1][3], "迷宫")       # 未翻译素材按规则命中标签
+
+        app.it_work_tree.selection_set(works["迷宫物语"][0])            # 选中图书馆作品这一行
+        app.root.update()
+        with patch.object(mt_gui.simpledialog, "askstring", return_value="手动标签"):
+            app.it_add_btn.invoke()
+        self.assertIn("手动标签", app.library["games"][0]["tags"])
+        self.assertEqual(app.library["games"][0]["tags"]["手动标签"], "manual")
+
+        app._interest_retag(force=True)                               # 重算不得覆盖手动标签
+        self.assertEqual(app.library["games"][0]["tags"]["手动标签"], "manual")
+
+        # 添加标签的处理里会恢复标签行选中，其 <<TreeviewSelect>> 事件在 update 时
+        # 才分发并触发作品表重绘——先泵掉队列，再重新选中作品行
+        self.root.update()
+        app.it_work_tree.selection_set(works["迷宫物语"][0])
+        app.root.update()
+        app.it_del_btn.invoke()                                       # 标签行 + 作品行都选中 → 移除
+        self.root.update()
+        tags = app.library["games"][0]["tags"]
+        self.assertEqual(tags.get("迷宫"), "off")
+        works_now = [app.it_work_tree.item(i, "values")[0] for i in app.it_work_tree.get_children()
+                     if i != "wempty"]
+        self.assertNotIn("迷宫物语", works_now)                        # 移除后不再出现在该标签下
+        app._interest_retag(force=True)
+        self.assertEqual(app.library["games"][0]["tags"]["迷宫"], "off")   # 重算也不回加
+
+    def test_interest_online_fetch_cache_and_browser(self):
+        app = self.app
+        self.write_rule()
+        self.translated_entry()
+        app.nb.select(app._page_index("tab_interest"))
+        self.root.update()
+        self.select_tag_row(app, "content", "迷宫")
+        app._interest_set_view("online")
+        self.assertEqual(len(app.it_reco_tree.get_children()), 1)     # 空态提示
+
+        calls = []
+        fixture = ('<dl class="work_img_main">'
+                   '<dd class="work_name"><div><a href="https://www.dlsite.com/home/work/'
+                   '=/product_id/RJ00000001.html">迷宫冒险</a></div></dd>'
+                   '<dd class="maker_name"><a href="#">社团X</a></dd>'
+                   '<span class="work_price_base">880</span><span class="work_price_suffix">円</span>'
+                   '<div class="star_rating star_45 mini">(12)</div></dl>')
+
+        def fake_open(url):
+            calls.append(url)
+            return fixture
+
+        with patch.object(mt_gui.catalog, "_open", fake_open):
+            app.it_fetch_btn.invoke()
+            self.wait_for(lambda: app.task is None and app.it_reco_tree.get_children()
+                          and app.it_reco_tree.get_children()[0] != "rcempty")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/home/fsr/=/keyword/", calls[0])               # 默认全年龄楼层
+        self.assertIn("work_type_category/game", calls[0])
+        self.assertEqual(app.it_reco_tree.item(app.it_reco_tree.get_children()[0], "values")[0],
+                         "迷宫冒险")
+        self.assertEqual(app.stage_var.get(), app.T("reco_done").format(1))
+
+        with patch.object(mt_gui.catalog, "_open", fake_open):
+            app.it_fetch_btn.invoke()
+            self.root.update()
+        self.assertEqual(len(calls), 1)                               # 第二次命中缓存，不再联网
+
+        app.it_reco_tree.selection_set(app.it_reco_tree.get_children()[0])
+        self.root.update()
+        with patch.object(mt_gui.webbrowser, "open") as browser:
+            app.it_open_btn.invoke()                                  # 选中条目 → 作品页
+        browser.assert_called_once_with("https://www.dlsite.com/home/work/=/product_id/RJ00000001.html")
+        app.it_reco_tree.selection_remove(app.it_reco_tree.get_children())
+        with patch.object(mt_gui.webbrowser, "open") as browser:
+            app.it_open_btn.invoke()                                  # 未选中 → 检索页
+        self.assertIn("fsr/=/keyword/", browser.call_args.args[0])
+
+        app.ck_it_adult.invoke()
+        self.assertEqual(mt_config.load_env().get("MT_ADULT"), "1")   # 开关持久化到 .env
+        with patch.object(mt_gui.catalog, "_open", fake_open):
+            app.it_fetch_btn.invoke()
+            # 成人模式的游戏会同时取同人 + 商业两个分类 → 共 3 次请求
+            self.wait_for(lambda: app.task is None and len(calls) == 3)
+        self.assertIn("/maniax/", calls[1])                           # 成人开关切到商业楼层
+        self.assertIn("/maniax/", calls[2])
+        self.assertIn("work_category%5B0%5D/pc", calls[2])
+        self.assertEqual(app.it_reco_tree.item(app.it_reco_tree.get_children()[0], "values")[0],
+                         "迷宫冒险")                                    # 同编号作品跨分类去重
+
+        app.it_order_cmb.current(1)
+        app.it_order_cmb.event_generate("<<ComboboxSelected>>")
+        self.assertEqual(app.it_order, "sales")
+
+        app.it_kind_cmb.current(app.it_kinds.index((app.T("kind_video"), "video")))
+        app.it_kind_cmb.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        # 游戏专属的「迷宫」标签按设计隐藏（不适用于视频）→ 选中被清空 → 听译提示
+        self.assertEqual(len(app.it_reco_tree.get_children()), 1)
+        self.assertEqual(app.it_reco_tree.item(app.it_reco_tree.get_children()[0], "values")[0],
+                         app.T("it_reco_offline"))
+
+        import interest
+        rules = interest.load_rules()
+        rules.append({"tag": "航海", "keywords": ["航海"], "kinds": ["video"]})
+        interest.save_rules(rules)
+        app.rules = None                                              # 强制重读词表
+        app._interest_refresh()
+        self.root.update()
+        self.assertEqual(app.it_reco_tree.item(app.it_reco_tree.get_children()[0], "values")[0],
+                         app.T("it_reco_offline"))                     # 仍未选中标签
+        for iid in app.it_tag_tree.get_children():
+            if app.it_tag_tree.item(iid, "values")[0] == "航海":
+                app.it_tag_tree.selection_set(iid)
+        self.root.update()
+        self.assertEqual(app.it_reco_tree.item(app.it_reco_tree.get_children()[0], "values")[0],
+                         app.T("it_reco_empty"))                       # 有检索词、还没抓取
+        with patch.object(mt_gui.webbrowser, "open") as browser:
+            app.it_open_btn.invoke()                                  # 成人开 → FANZA 检索页
+        self.assertIn("video.dmm.co.jp", browser.call_args.args[0])
+        self.assertIn("%E8%88%AA%E6%B5%B7", browser.call_args.args[0])  # 检索词 = 航海
+
+        app.ck_it_adult.invoke()                                      # 关掉成人开关
+        self.assertNotIn("MT_ADULT", mt_config.load_env())
+
+    def test_interest_translate_routes_untranslated_shelf_item(self):
+        app = self.app
+        shelf = self.storage / "shelf2"
+        (shelf / "data").mkdir(parents=True)
+        (shelf / "data" / "Map001.json").write_text("{}", encoding="utf-8")
+        app.shelf_root = str(shelf)
+        app._interest_scan()
+        app.nb.select(app._page_index("tab_interest"))
+        self.root.update()
+        works = [i for i in app.it_work_tree.get_children() if i != "wempty"]
+        app.it_work_tree.selection_set(works[0])
+        self.root.update()
+        app.it_go_btn.invoke()
+        self.root.update()
+        self.assertEqual(app.game_engine, "rpg_mvmz")                 # 走既有识别流程
+        self.assertEqual(app.nb.index(app.nb.select()), 1)            # 并切到游戏汉化页
+        self.assertIsNone(app.task)                                   # 弹窗被自动应答为否，未开任务
+
+    def test_interest_rules_dialog_and_candidates(self):
+        app = self.app
+        entry = self.translated_entry("气泡物语")
+        entry["kind"] = "comic"
+        entry["engine"] = "comic"
+        (self.storage / "cand comic.a.cbz").write_bytes(b"")
+        rules = self.write_rule(tag="旧标签", keywords=("旧",), search="old")
+        app.nb.select(app._page_index("tab_interest"))
+        self.root.update()
+
+        app.it_rules_btn.invoke()
+        dialogs = [w for w in self.root.winfo_children() if isinstance(w, mt_gui.tk.Toplevel)]
+        win = dialogs[-1]
+        tree = self._descendant(win, mt_gui.ttk.Treeview)
+        self.wait_for(lambda: len(tree.get_children()) == 1)          # 现有规则在表里
+        add = next(b for b in self._buttons(win) if b.cget("text") == app.T("it_rule_add"))
+        add.invoke()
+        form = self._descendant(win, mt_gui.tk.Text).master          # 表单是 win 的子级
+        entries = [w for w in form.winfo_children() if isinstance(w, mt_gui.ttk.Entry)]
+        tag_entry, search_entry = entries[0], entries[1]
+        tag_entry.insert(0, "迷宫")
+        text = next(w for w in form.winfo_children() if isinstance(w, mt_gui.tk.Text))
+        text.insert("1.0", "迷宫, Labyrinth")
+        save = next(b for b in self._buttons(form) if b.cget("text") == app.T("it_save"))
+        save.invoke()
+        import interest
+        saved = {rule["tag"]: rule for rule in interest.load_rules()}
+        self.assertIn("迷宫", saved)
+        self.assertEqual(saved["迷宫"]["keywords"], ["迷宫", "labyrinth"])   # 规范化：小写、去重
+        self.assertEqual(saved["迷宫"]["search"], "迷宫")                    # 检索词缺省取标签
+        self.dialogs["showwarning"].assert_not_called()
+        form.destroy()
+        win.destroy()
+
+        tags = {app.it_tag_tree.item(i, "values")[0] for i in app.it_tag_tree.get_children()
+                if i != "itempty"}
+        self.assertIn("迷宫", tags)                                   # 采纳后标签表立刻出现
+
+    def _buttons(self, widget):
+        pending = [widget]
+        while pending:
+            current = pending.pop()
+            if isinstance(current, mt_gui.ttk.Button):
+                yield current
+            pending.extend(current.winfo_children())
+
+    def _descendant(self, widget, cls):
+        pending = [widget]
+        while pending:
+            current = pending.pop()
+            if isinstance(current, cls):
+                return current
+            pending.extend(current.winfo_children())
+        self.fail(f"no {cls.__name__} under {widget}")
 
 
 if __name__ == "__main__":

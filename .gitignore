@@ -36,6 +36,10 @@ unity_manifest.json
 *_subs.json
 *_comic.json
 
+# 兴趣标签：本地词表与推荐缓存（个人数据）
+interest_tags.json
+interest_cache.json
+
 # Unity 沙箱
 _unity_sandbox/
 

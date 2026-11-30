@@ -23,7 +23,7 @@ DEFAULT_ENDPOINT = ("https://clients5.google.com/translate_a/t"
 ENV_KEYS = ("MT_ENDPOINT", "MT_API_KEY", "MT_API_HEADER", "MT_SL", "MT_TL",
             "MT_AUTO_NAMES", "MT_LANG", "MT_API_TYPE", "MT_MODEL", "MT_FALLBACK",
             "MT_THEME", "MT_BG", "MT_CONTEXT", "MT_ASR_MODEL", "MT_FONT",
-            "MT_COMIC_OCR")
+            "MT_COMIC_OCR", "MT_SHELF", "MT_ADULT")
 
 class ApiError(Exception):
     """kind: 'fatal' 立即终止（401/402/404 等，重试无意义）
