@@ -16,7 +16,7 @@
      → SRT → 模拟翻译 → 字幕回写（全合成音频，无任何真实素材）
 运行：python tests/_test_engine_matrix.py
 """
-import os, sys, io, json, time, pickle, zlib, struct, shutil, tempfile, subprocess
+import os, re, sys, io, json, time, pickle, zlib, struct, shutil, tempfile, subprocess
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -354,6 +354,21 @@ if HAVE_FW:
         check("media：静音/正弦波听译不崩且产出 srt", cues == 0 and os.path.exists(srt), str(cues))
 else:
     print("△ faster-whisper 未安装：media 听译链路跳过（GUI 拖入时会提示自动安装）")
+
+# ========== 8) 打包清单：README 打包命令覆盖引擎注册表与配置模块 ==========
+readme = open(os.path.join(ROOT, "README.zh-CN.md"), encoding="utf-8").read()
+listed = set(re.findall(r'--add-data "([^";]+);[^"]*"', readme))
+need = {"mt_config.py"}
+for key, engine in mt_config.ENGINES.items():
+    if engine.get("supported"):
+        need.update(field for field in (engine.get("extractor"), engine.get("applier")) if field)
+missing = sorted(need - listed)
+check("打包清单：README --add-data 覆盖全部引擎脚本与 mt_config", not missing, str(missing))
+gone = sorted(p for p in listed if p != "mt_config.py"
+              and not os.path.exists(os.path.join(ROOT, p)))
+check("打包清单：列出的引擎脚本都真实存在", not gone, str(gone))
+check("打包清单：入口脚本与依赖收集在命令里",
+      "mt_gui.py" in readme and "--collect-all tkinterdnd2" in readme)
 
 # ========== 清理 ==========
 for f in ("mtx_renpy_extracted.json", "mtx_renpy_extracted_translated.json"):

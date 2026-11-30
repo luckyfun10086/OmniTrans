@@ -126,6 +126,10 @@ pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 `
   --add-data "engines/mtool_export.py;engines/" mt_gui.py
 ```
 
+> 打包后可用 `python tests/_smoke_exe.py dist/OmniTrans-Interests.exe` 做启动冒烟：
+> exe 在不可见的私有桌面上启动并自动结束，不会弹窗；输出「SMOKE PASS」即启动正常，
+> 同时确认窗口没有出现在你的桌面上。（新增 `interest.py` / `catalog.py` 会作为普通模块自动打入，无需 --add-data。）
+
 输出：输入文件同目录 `xxx_translated.json`（键=英文原文精确匹配，MTool 可直接用）。
 
 ## 人名保护
