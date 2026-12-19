@@ -22,14 +22,20 @@ def get_sample():
     if os.path.isdir(CACHE) and glob.glob(os.path.join(CACHE, "BasicData", "*.dat")):
         return CACHE
     z = os.path.join(tempfile.gettempdir(), "omnitrans_wolf_editor.zip")
-    if not os.path.exists(z):
+    if not zipfile.is_zipfile(z):
         try:
             print(f"[setup] 下载官方编辑器包（一次性，~30MB）…")
-            with urllib.request.urlopen(URL, timeout=300) as r, open(z, "wb") as f:
-                shutil.copyfileobj(r, f)
+            with tempfile.TemporaryDirectory(dir=tempfile.gettempdir()) as folder:
+                part = os.path.join(folder, "editor.zip")
+                with urllib.request.urlopen(URL, timeout=300) as r, open(part, "wb") as f:
+                    shutil.copyfileobj(r, f)
+                if not zipfile.is_zipfile(part):
+                    return None
+                os.replace(part, z)
         except Exception as e:
             return None
-    dest = os.path.dirname(CACHE)
+    # The archive already contains the WOLF_RPG_Editor3 directory.
+    dest = os.path.dirname(os.path.dirname(CACHE))
     with zipfile.ZipFile(z) as zf:
         for n in zf.namelist():
             if "/Data/BasicData/" in n or "/Data/MapData/" in n:
@@ -53,7 +59,15 @@ e = mt_config.ENGINES.get("wolf")
 check("注册表", e and e["supported"] and e["extractor"].endswith("wolf_extract.py"))
 
 # 2) 干净游戏副本
-game = tempfile.mkdtemp(prefix="wolf_t_")
+scratch = tempfile.TemporaryDirectory(prefix="OmniTrans-wolf-")
+original = ROOT
+ROOT = scratch.name
+ENG = os.path.join(ROOT, "engines")
+os.mkdir(ENG)
+shutil.copy2(os.path.join(original, "mt_config.py"), ROOT)
+for file in ("wolf_extract.py", "wolf_apply.py", "ain_extract.py", "ain_apply.py"):
+    shutil.copy2(os.path.join(original, "engines", file), ENG)
+game = tempfile.mkdtemp(prefix="wolf_t_", dir=ROOT)
 shutil.copytree(sample, os.path.join(game, "Data"))
 
 def run(*args):
@@ -96,7 +110,7 @@ for f in glob.glob(os.path.join(ROOT, f"{base}_*")) + [trf]:
     if os.path.exists(f):
         os.remove(f)
 shutil.rmtree(os.path.join(ROOT, "wolf_work"), ignore_errors=True)
-shutil.rmtree(game, ignore_errors=True)
+scratch.cleanup()
 
 print()
 if FAILS:
