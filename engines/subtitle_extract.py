@@ -15,22 +15,26 @@ import os, sys
 _ENG = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_ENG))    # 项目根：mt_config 等
 sys.path.insert(0, _ENG)                     # 引擎同目录：subtitle_lib 等
-import json
+import argparse
+import re
 import mt_config
 import subtitle_lib as lib
 
-def tl_suffix():
+def tl_suffix(target_language=None):
     """当前目标语言的短码（zh-CN → zh），用于跳过我们自己生成的输出文件。"""
-    tl = mt_config.load_env().get("MT_TL", "zh-CN")
-    return tl.replace("_", "-").split("-")[0].lower() or "zh"
+    tl = target_language or mt_config.load_env().get("MT_TL") or "zh-CN"
+    code = tl.replace("_", "-").lower()
+    if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", code):
+        raise SystemExit(f"无效的目标语言 / Invalid target language: {tl}")
+    return "zh" if code == "zh-cn" else code
 
-def is_own_output(fname):
+def is_own_output(fname, target_language=None):
     """排除本工具生成的 <原名>.<tl>.srt，防止重复提取自己上次的产物。"""
-    tl = tl_suffix()
+    tl = tl_suffix(target_language)
     low = fname.lower()
     return any(low.endswith(f".{tl}{ext}") for ext in lib.SUB_EXTS)
 
-def collect(path):
+def collect(path, target_language=None):
     """目录递归收集字幕；字幕文件直接读取；音视频文件选用同名 SRT。"""
     if os.path.isfile(path):
         stem, suffix = os.path.splitext(path)
@@ -44,7 +48,7 @@ def collect(path):
     for root, dirs, files in os.walk(path):
         dirs.sort()
         for f in sorted(files):
-            if f.lower().endswith(lib.SUB_EXTS) and not is_own_output(f):
+            if f.lower().endswith(lib.SUB_EXTS) and not is_own_output(f, target_language):
                 out.append(os.path.join(root, f))
     return out
 
@@ -54,10 +58,10 @@ def base_name(path):
     b = os.path.basename(os.path.normpath(path))
     return b if b else "subs"
 
-def extract(path):
+def extract(path, target_language=None):
     """解析全部字幕 → (扁平字典, sidecar entries)。"""
     out, entries, ncue = {}, [], 0
-    for f in collect(path):
+    for f in collect(path, target_language):
         try:
             with open(f, "rb") as fp:
                 data = fp.read()
@@ -81,14 +85,17 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")   # Windows 控制台防 GBK 乱码；不换 wrapper 避免 GC 关流
     except Exception:
         pass
-    path = sys.argv[1] if len(sys.argv) > 1 else "."
+    parser = argparse.ArgumentParser(description="Extract subtitle text")
+    parser.add_argument("path", nargs="?", default=".")
+    parser.add_argument("--target-language")
+    args = parser.parse_args()
+    path = args.path
     base = base_name(path)
-    out, entries, ncue = extract(path)
+    out, entries, ncue = extract(path, args.target_language)
     dst = os.path.join(mt_config.base_dir(), f"{base}_extracted.json")
     side = os.path.join(mt_config.base_dir(), f"{base}_subs.json")
-    json.dump(out, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    json.dump({"files": entries}, open(side, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    mt_config.dump_json_atomic(dst, out, indent=1)
+    mt_config.dump_json_atomic(side, {"src": os.path.abspath(path), "files": entries}, indent=1)
     chars = sum(len(k) for k in out)
     print(f"扫描 {len(entries)} 个字幕文件，唯一台词 {len(out)} 条（{chars} 字符，{ncue} 处引用）")
     print(f"输出: {dst}")

@@ -23,75 +23,50 @@ Validated in the field: a 70,000+ string MTool corpus; Kirikiri on three real ga
 (17 archives / 22,806 files / up to 44,296 segments per game); Ren'Py against the
 SDK's engine-generated French translation (788/788 statement identifiers matched);
 the Ruby Marshal codec passes byte-exact ground truth, 300 fuzz round-trips and
-bidirectional cross-validation with the `rubymarshal` library. Eleven self-test
-suites cover every engine end-to-end.
+bidirectional cross-validation with the `rubymarshal` library. The Windows release tests use isolated fixtures and local translation stubs.
 
 ## Download
 
-Grab `OmniTrans.exe` from the [**Releases**](https://github.com/luckyfun10086/OmniTrans/releases)
-page — a standalone Windows binary (~11 MB), no Python required. v2.0.0 ships
-11-format support (8 game engines + subtitles + video/audio transcription +
-comics), a desktop GUI and dark mode. Everything (`.env`, `names.txt`,
-`mt_work/`) is created next to the exe.
-
-> **Quality & fair use**: the built-in free endpoint delivers basic machine-translation
-> quality — fine for understanding a game, not for polished prose. For better results,
-> configure a DeepL/LLM endpoint in the API panel below. The free endpoint is unofficial
-> and may change or rate-limit at any time; if it ever does, the tool keeps working with
-> any custom endpoint. Translate only content you have the right to use.
+Get **Windows x64 Setup** from [Releases](https://github.com/luckyfun10086/OmniTrans/releases) for a per-user installation with an optional desktop shortcut. Close the old app before upgrading in place. Alternatively, extract the entire portable ZIP into a writable folder. The release is unsigned. Compare the download with `SHA256SUMS.txt`. **Check for updates** checks GitHub, asks before downloading and verifies the installer before offering to run it.
 
 ## Desktop workbench
 
-Run `python mt_gui.py`. The sidebar opens eight pages.
+The Windows build has nine sections. Press Ctrl+1 through Ctrl+9 to switch between them.
 
-1. **Quick Translate** opens MTool or engine-exported JSON by drag and drop or through **Choose file**. Set the source and target languages, then select **Start**.
-2. **Game Localization** detects the engine from a game folder or EXE. Extract text, translate it, then apply the current output, choose an existing translation or export MTool JSON.
-3. **Video & Audio** opens media, subtitles or folders. SRT, VTT, ASS and SSA can be opened directly. Media reuses a matching SRT or transcribes speech locally with faster-whisper. **Export subtitles** writes a language-suffixed file next to the source subtitles.
-4. **Comics** opens a folder of page images or a CBZ archive. Extract images from CBR or CB7 archives first. OCR extracts speech bubbles. **Letter and export** writes a sibling `name.zh/` folder or `name.zh.cbz`.
-5. **Interests** tags every finished translation automatically (the rule lexicon lives in the local `interest_tags.json`; nothing ships built in — use *Suggested tags* to adopt frequent words from titles and translated text). Pick a tag to see matching works and untranslated items in your media folder; *Site picks* then reads DLsite's text-only search results for that tag (general-audience floor by default, the *Adult catalogs* switch opts in). Video has no in-app listing: the browser button searches YouTube or Bilibili (the adult FANZA catalog becomes selectable once the switch is on). The list is text and links only, no cover images.
-6. **Settings** holds translation API settings and the optional drop-area background image. Background images use Pillow.
-7. **Library** records completed translations (with kind and tags) and shows their import status. Open the game or output folder from here.
-8. **Review** searches originals and translations. Double-click a row or press Enter to edit it, then save the changes to the translation file.
+1. **Quick Translate** opens JSON and sets the source and target languages.
+2. **Game Localization** extracts text from games and offers manual patching or MTool export.
+3. **Video & Audio** loads existing subtitles or transcribes speech. The subtitle studio previews video, plays a cue and edits translations and timing independently for repeated lines. Export original, translated or bilingual SRT and WebVTT.
+4. **Comics** supports image folders and CBZ. In the proofing window drag OCR boxes on the left and lettering on the right. Resize using the lower right handle. Save edits to the extraction manifest before exporting. Re-extraction backs up changed manifests to `*_comic.json.<timestamp>.bak`. Export uses numbered paths if the destination already exists.
+5. **Settings** configures the translation service and appearance. Online translation sends text to the chosen provider.
+6. **Library** tracks completed translations.
+7. **Review** edits JSON translation entries.
+8. **Components** checks the actual Python runtime and installs missing speech, OCR, imaging and Unity dependencies on request. WinGet can install Python when needed. Models download on first use.
+9. **Tasks** accepts multiple files. Pause at a batch or engine boundary, resume after restart and retry failed items. Double-click a record for results or errors. Queue export is optional for subtitles and comics. Patching games still requires confirmation.
 
-The activity panel shows progress and logs across all eight pages. You can cancel and resume a translation. When a game translation finishes, OmniTrans offers to apply it. The sidebar saves language and theme preferences in `.env`. The first launch uses the light theme.
+Back up your local configuration, dictionaries, manifests, `mt_tasks.json` and `mt_work/` before moving the application. Caches are specific to a project and language pair.
 
-Use Ctrl+1 through Ctrl+8 to switch pages, Ctrl+O to choose a file and Ctrl+Shift+O to choose a folder. Install `tkinterdnd2` to enable drag and drop when running from source.
->
-> Rebuild the exe (engine scripts are bundled as data files — don't drop
-> the `--add-data` entries):
+### Windows build
+
+Use 64-bit Python 3.10 and Inno Setup 6. Supply your local compiler path.
+
 ```powershell
-pip install pyinstaller tkinterdnd2
-pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 `
-  --add-data "mt_config.py;." `
-  --add-data "engines/rpg_extract.py;engines/" --add-data "engines/rpg_apply.py;engines/" `
-  --add-data "engines/rva_extract.py;engines/" --add-data "engines/rva_apply.py;engines/" `
-  --add-data "engines/rvdata.py;engines/" `
-  --add-data "engines/srpg_extract.py;engines/" --add-data "engines/srpg_apply.py;engines/" `
-  --add-data "engines/krkr_extract.py;engines/" --add-data "engines/krkr_apply.py;engines/" `
-  --add-data "engines/krkr_xp3.py;engines/" `
-  --add-data "engines/renpy_extract.py;engines/" --add-data "engines/renpy_apply.py;engines/" `
-  --add-data "engines/renpy_rpyc.py;engines/" `
-  --add-data "engines/tyrano_extract.py;engines/" --add-data "engines/tyrano_apply.py;engines/" `
-  --add-data "engines/unity_extract.py;engines/" --add-data "engines/unity_apply.py;engines/" `
-  --add-data "engines/wolf_extract.py;engines/" --add-data "engines/wolf_apply.py;engines/" `
-  --add-data "engines/ain_extract.py;engines/" --add-data "engines/ain_apply.py;engines/" `
-  --add-data "engines/subtitle_extract.py;engines/" --add-data "engines/subtitle_apply.py;engines/" `
-  --add-data "engines/subtitle_lib.py;engines/" `
-  --add-data "engines/media_extract.py;engines/" `
-  --add-data "engines/comic_extract.py;engines/" --add-data "engines/comic_apply.py;engines/" --add-data "engines/comic_lib.py;engines/" `
-  --add-data "engines/mtool_export.py;engines/" mt_gui.py
+python -m pip install -r requirements-build.txt
+python -B scripts/build_portable.py
+python -B scripts/build_setup.py --iscc "C:\Path\To\ISCC.exe"
 ```
 
-Output: `yourfile_translated.json` next to the input — keys are exact original strings,
-so MTool picks them up directly.
+The scripts validate bundled engines and produce a portable ZIP, installer and checksums in `dist/Release`. Run `python mt_gui.py` for development. Source builds include an optional additional page, so some shortcuts differ from the public build.
+
+Run `python -B tests/verify_release.py` on Windows with FFmpeg, UnityPy, faster-whisper and the small model cached locally. Set `RENPY_SDK` to an extracted Ren’Py 8.5.3 SDK. The runner uses temporary workspaces and private desktops. Test installation, reinstallation and uninstallation with `tests/verify_setup.ps1` on an account without an existing installation or OmniTrans shortcuts.
+
 
 ## Privacy & Security Design
 
-- **Zero secrets in code**: no API keys, no personal paths anywhere in the repository
+- **API credentials** belong on your machine. Keep real keys out of code and issue reports.
 - **Personal config isolated**: endpoint URL / API key / header live in `.env`
   (excluded by `.gitignore`)
 - **Local data isolated**: `mt_work/` workdirs, `names.txt`, `ManualTransFile*.json`
-  game texts are all gitignored — your game content and terminology never leave the machine
+  game texts are gitignored. Translation sends text to your selected provider. Choose a trusted local service for private content.
 - Before publishing your fork: `git status` should never list `.env`, `mt_work/`, or any json
 
 ## Translation APIs (two kinds)
@@ -135,10 +110,9 @@ API key and a model name — quality is dramatically better than MT, at API cost
 three kinds with clear bilingual messages — *fatal* (401 wrong key / 402 insufficient
 balance / 404 bad model: stops immediately with a dialog, no wasted retries), *skip*
 (content blocked by the provider's safety policy), and *retry* (429 rate-limit / network
-hiccups: automatic backoff). Blocked strings are automatically **retried via the built-in
-free MT endpoint** (which has no content filter) — lower quality than AI but far better
-than leaving English; the run summary reports how many were salvaged. Disable with
-`MT_FALLBACK=0`.
+hiccups: automatic backoff). By default the desktop and command-line tools skip
+rejected text without sending it to another service. Existing configurations retain
+their explicit preference. Set `MT_FALLBACK=0` to keep this protection enabled.
 
 The **AI mode batches 24 strings per request** (id-aligned JSON with equal-length
 validation and graded fallback to per-string), and optionally attaches the

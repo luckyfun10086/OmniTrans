@@ -17,6 +17,7 @@ _ENG = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_ENG))    # 项目根：mt_config 等
 sys.path.insert(0, _ENG)                     # 引擎同目录：comic_lib 等
 import json
+import time
 import argparse
 import mt_config
 import comic_lib as lib
@@ -94,9 +95,21 @@ def main():
         raise SystemExit("所有漫画页 OCR 均失败，请查看上方日志 / OCR failed on all pages")
     dst = os.path.join(mt_config.base_dir(), f"{base}_extracted.json")
     side = os.path.join(mt_config.base_dir(), f"{base}_comic.json")
-    json.dump(out, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    json.dump({"src": os.path.abspath(path), "pages": side_pages},
-              open(side, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    project = {"src": os.path.abspath(path), "pages": side_pages}
+    if os.path.isfile(side):
+        with open(side, "rb") as f:
+            before = f.read()
+        try:
+            changed = json.loads(before) != project
+        except (ValueError, UnicodeError):
+            changed = True
+        if changed:
+            backup = f"{side}.{time.time_ns()}.bak"
+            with open(backup, "xb") as f:
+                f.write(before)
+            print(f"原校对清单已备份 / Previous manifest saved → {backup}")
+    mt_config.dump_json_atomic(side, project)
+    mt_config.dump_json_atomic(dst, out)
     chars = sum(len(k) for k in out)
     nreg = sum(len(p["regions"]) for p in side_pages)
     print(f"扫描 {len(side_pages)} 页，唯一台词 {len(out)} 条（{chars} 字符，{nreg} 处引用）")

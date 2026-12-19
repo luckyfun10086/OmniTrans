@@ -20,17 +20,17 @@ Ruby Marshal 编解码器通过字节级规范字节串、300 轮 fuzz 与 `ruby
 
 ## 下载
 
-到 [**Releases**](https://github.com/luckyfun10086/OmniTrans/releases) 页面下载 `OmniTrans.exe`
-——Windows 独立可执行文件（约 11MB），无需安装 Python。v2.0.0 起提供引擎支持
-（最初包含 8 个游戏引擎、字幕、音视频听译和漫画）及暗色模式。
-`.env`、`names.txt`、`mt_work/` 全部生成在 exe 同目录。
+推荐从 [GitHub Releases](https://github.com/luckyfun10086/OmniTrans/releases) 下载 Windows x64 安装版（文件名以 `Setup.exe` 结尾）。安装向导可为当前用户创建桌面快捷方式。升级前退出旧版本，选择原目录。也可以下载 `Portable.zip`，全部解压到独立的可写文件夹后运行。
+
+4.0 使用未签名的 Windows 构建。请通过正式发布页获取安装包，使用 `Get-FileHash` 对照同一版本的 `SHA256SUMS.txt`。右上角的“检查更新”读取 GitHub 最新公开版本，下载前会询问，校验通过后可启动安装向导。
+
 
 ## 隐私与安全设计
 
-- **代码零密钥**：仓库中不含任何 API Key、个人路径
+- **接口密钥**应保存在本机。请不要在代码或问题报告中填写真实密钥。
 - **个人配置隔离**：接口 URL / Key / 请求头保存在 `.env`（`.gitignore` 已排除）
 - **本地数据隔离**：`mt_work/` 工作目录、`names.txt` 人名表、`ManualTransFile*.json`
-  游戏文本全部被 `.gitignore` 排除——你的游戏内容和专有名词不会上传
+  游戏文本由 `.gitignore` 排除。翻译时会向所选服务发送待译文本，处理私密内容时请选用可信的本地服务。
 - 上传仓库前建议检查：`git status` 不应看到 `.env` / `mt_work/` / 任何 json 文本
 
 ## 翻译接口（机翻 / AI 翻译两类）
@@ -73,8 +73,8 @@ OpenAI 兼容的 **chat/completions** 端点（POST + JSON）。填完整 URL、
 **错误提示与敏感词兜底**：接口问题按三类给出清晰双语提示——**致命**（401 Key
 无效 / 402 余额配额不足 / 404 模型名错误：立即弹窗终止，不再白白重试）；**跳过**
 （内容被服务方安全策略拦截/敏感词）；**重试**（429 限流 / 网络抖动：自动退避）。
-被拦截的条目会自动**改用内置免费机翻端点重译**（免费端点不审查内容）——质量不如
-AI 但好过留英文，结束汇总里报告兜底条数。`.env` 里 `MT_FALLBACK=0` 可关闭。
+桌面端和命令行默认跳过被拒绝的条目，保留原文，不向其他翻译服务转发。
+旧配置会保留显式设置，可在 `.env` 中使用 `MT_FALLBACK=0` 禁止转发。
 
 AI 模式**一次请求批量翻 24 条**（带 id 对齐的 JSON、等长校验、失败分级降级到逐条），
 并默认附带前后各 2 句作为只读上下文，改善人称/语气一致性（`MT_CONTEXT=0` 关闭省 token）。
@@ -87,50 +87,34 @@ AI 模式**一次请求批量翻 24 条**（带 id 对齐的 JSON、等长校验
 
 ## 桌面工作台
 
-运行 `启动机翻上位机.bat` 或 `python mt_gui.py`。左侧可切换八个页面。
+Windows 发布版通过 Ctrl+1 到 Ctrl+9 切换页面。Ctrl+O 选择文件，Ctrl+Shift+O 选择目录。
 
-1. **快速翻译**。拖入 MTool 导出的 JSON 或引擎提取的 JSON，也可点击「选择文件」。设置源语言和目标语言后点击「开始翻译」。
-2. **游戏汉化**。选择游戏目录或 EXE，识别后可提取文本、翻译、导入游戏或导出 MTool JSON。导入时可使用当前译文或选择已有译文。
-3. **音视频听译**。可打开视频、音频、字幕或素材目录。可直接加载 SRT、VTT、ASS 或 SSA。音视频优先复用同名 SRT，缺少字幕的文件用本地 faster-whisper 听译。校对后点「导出字幕」，在原字幕旁生成带语言后缀的文件。
-4. **漫画翻译**。可打开图片文件夹或 CBZ。CBR 和 CB7 可先解包为图片。OCR 提取气泡文字，翻译后点「嵌字并导出」，生成同级的 `名称.zh/` 或 `名称.zh.cbz`。
-5. **感兴趣**。每次翻译入馆时按标签规则自动打标签（规则词表保存在本地 `interest_tags.json`，仓库不预置内容；点「候选标签」可从素材名和译文中采纳高频词）。选中标签可查看同类作品和素材库里还没翻译的内容；再点「站点推荐」按标签读取 DLsite 的纯文字检索结果（默认全年龄楼层，「包含成人向目录」开关可切换）。视频类不抓列表：在浏览器用 YouTube / Bilibili 检索（成人向目录 FANZA 需打开开关后手动选择）。推荐列表只有文字和链接，不含封面。
-6. **设置**。配置翻译接口和投放区背景图。背景图使用 Pillow。
-7. **图书馆**。翻译完成后自动收录（含类型与标签列），可查看导入状态、打开游戏或译文所在目录。
-8. **译文微调**。搜索原文或译文，双击条目或按 Enter 编辑，再保存到原译文文件。
+1. **快速翻译**。打开 JSON，选择语言和人名保护规则。任务加入队列时会记录所选语言。
+2. **游戏汉化**。选择游戏目录或 EXE，提取文本、翻译、导出 MTool JSON 或确认写入。
+3. **音视频听译**。支持 SRT、VTT、ASS 和 SSA。单个视频优先使用同名 SRT，缺少字幕时可本地听译。打开“字幕精修”关联视频、逐句试听、编辑起止时间、对照原译文。相同台词可逐句修改，支持导出原文、译文或双语 SRT / VTT。
+4. **漫画翻译**。支持图片文件夹和 CBZ。提取后进入“漫画校对”，左右并排对照原图和译图。拖动识别框、右下角和译文框可以改变位置和尺寸。保存后沿用同一份清单嵌字导出，重新提取前会将内容不同的旧清单备份为 `*_comic.json.<时间戳>.bak`。整本导出重名时自动编号。
+5. **设置**。配置翻译服务和背景图。使用在线服务会把待翻译文本发给该服务。
+6. **图书馆**。查看已翻译作品、导入状态和结果目录。
+7. **译文微调**。按原文或译文搜索，双击修改 JSON 词条。单句字幕的个别改动请在字幕精修中完成。
+8. **组件管理**。检测 Python、faster-whisper、RapidOCR、Pillow、UnityPy 和日文 Manga OCR。可按需安装，首次运行模型可能需要额外下载。缺少 Python 时，程序经确认后尝试通过 WinGet 安装。打包版的扩展组件使用本机独立 Python 环境。
+9. **任务管理**。支持批量选取或拖放多文件。暂停在当前批次或引擎步骤结束时生效。重启后点“开始队列”继续。失败项可重试，双击查看输出或错误。队列默认生成译文 JSON，可选自动导出字幕和漫画。游戏回写保留人工确认。
 
-底部进度和日志在八个页面都可查看。翻译可取消并断点续翻。游戏译文生成后会提示是否导入。侧栏的语言和主题偏好保存到 `.env`，首次启动默认浅色。
+配置、个人词表、项目清单、`mt_work/` 和 `mt_tasks.json` 保存在应用目录。请备份自己的文件后再迁移。旧版未分语言的翻译断点不会自动迁移。
 
-按 Ctrl+1 至 Ctrl+8 切换页面，Ctrl+O 选择文件，Ctrl+Shift+O 选择文件夹。源码运行时可安装 `tkinterdnd2` 启用拖放。
+### 构建 Windows 发行版
 
-> 重新打包（引擎脚本以数据文件形式打入 exe，`--add-data` 各项不可省略）：
+使用 64 位 Python 3.10 及 Inno Setup 6。请把示例中的 ISCC 路径替换为本机编译器路径。
+
 ```powershell
-pip install pyinstaller tkinterdnd2
-pyinstaller --onefile --windowed --name OmniTrans --collect-all tkinterdnd2 `
-  --add-data "mt_config.py;." `
-  --add-data "engines/rpg_extract.py;engines/" --add-data "engines/rpg_apply.py;engines/" `
-  --add-data "engines/rva_extract.py;engines/" --add-data "engines/rva_apply.py;engines/" `
-  --add-data "engines/rvdata.py;engines/" `
-  --add-data "engines/srpg_extract.py;engines/" --add-data "engines/srpg_apply.py;engines/" `
-  --add-data "engines/krkr_extract.py;engines/" --add-data "engines/krkr_apply.py;engines/" `
-  --add-data "engines/krkr_xp3.py;engines/" `
-  --add-data "engines/renpy_extract.py;engines/" --add-data "engines/renpy_apply.py;engines/" `
-  --add-data "engines/renpy_rpyc.py;engines/" `
-  --add-data "engines/tyrano_extract.py;engines/" --add-data "engines/tyrano_apply.py;engines/" `
-  --add-data "engines/unity_extract.py;engines/" --add-data "engines/unity_apply.py;engines/" `
-  --add-data "engines/wolf_extract.py;engines/" --add-data "engines/wolf_apply.py;engines/" `
-  --add-data "engines/ain_extract.py;engines/" --add-data "engines/ain_apply.py;engines/" `
-  --add-data "engines/subtitle_extract.py;engines/" --add-data "engines/subtitle_apply.py;engines/" `
-  --add-data "engines/subtitle_lib.py;engines/" `
-  --add-data "engines/media_extract.py;engines/" `
-  --add-data "engines/comic_extract.py;engines/" --add-data "engines/comic_apply.py;engines/" --add-data "engines/comic_lib.py;engines/" `
-  --add-data "engines/mtool_export.py;engines/" mt_gui.py
+python -m pip install -r requirements-build.txt
+python -B scripts/build_portable.py
+python -B scripts/build_setup.py --iscc "C:\Path\To\ISCC.exe"
 ```
 
-> 打包后可用 `python tests/_smoke_exe.py dist/OmniTrans-Interests.exe` 做启动冒烟：
-> exe 在不可见的私有桌面上启动并自动结束，不会弹窗；输出「SMOKE PASS」即启动正常，
-> 同时确认窗口没有出现在你的桌面上。（新增 `interest.py` / `catalog.py` 会作为普通模块自动打入，无需 --add-data。）
+构建脚本检查引擎清单，排除个人数据和站点推荐模块。产物位于 `dist/Release`。开发环境也可以运行 `python mt_gui.py`。源码含可选的额外页面，所以部分快捷键与发布版有所区别。
 
-输出：输入文件同目录 `xxx_translated.json`（键=英文原文精确匹配，MTool 可直接用）。
+在 Windows 上运行 `python -B tests/verify_release.py` 可在临时目录复测发布功能。将 `RENPY_SDK` 设为解压后的 Ren’Py 8.5.3 SDK 目录，准备 FFmpeg、UnityPy、faster-whisper 和本地缓存的 small 模型。程序会使用独立桌面测试界面。安装、覆盖安装和卸载测试见 `tests/verify_setup.ps1`，请在没有现有安装和同名快捷方式的测试账户中运行。
+
 
 ## 人名保护
 

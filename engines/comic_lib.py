@@ -551,9 +551,49 @@ def is_bubble_area(img, box):
     mid = sum(h[100:190]) / total
     return light >= 0.5 and mid <= 0.35
 
-def draw_region(draw, img, box, text, tl):
+def language_key(language):
+    code = language.lower().replace("_", "-")
+    return "zh" if code == "zh-cn" else code
+
+
+def region_translation(region, translations, language):
+    code = language_key(language)
+    if region.get("translation_language", code) == code and region.get("translation"):
+        return region["translation"]
+    return region.get("other_translations", {}).get(code, translations.get(region["text"], ""))
+
+
+def require_font():
+    if find_font(20) is None:
+        raise OSError("未找到可用字体，请设置 MT_FONT / No font found. Set MT_FONT in .env.")
+
+
+def paint_region(draw, img, region, translations, tl):
+    """Use identical region overrides in the visual proof and in the final export."""
+    import mt_config
+
+    if region.get("hidden"):
+        return "skipped"
+    if not region.get("manual"):
+        if len(region["text"].strip()) < 2:
+            return "fragment"
+        if not is_bubble_area(img, region["box"]):
+            return "art"
+    val = region_translation(region, translations, tl)
+    translated = clean_target(mt_config.repair_value(val)) if isinstance(val, str) and val.strip() else ""
+    text = translated or clean_target(region["text"])
+    if not text:
+        return "skipped"
+    if not draw_region(draw, img, region["box"], text, tl,
+                       text_box=region.get("text_box"), font_size=region.get("font_size", 0)):
+        raise OSError("无法渲染文本，请检查 MT_FONT / Cannot render text. Check MT_FONT.")
+    return "translated" if translated else "original"
+
+
+def draw_region(draw, img, box, text, tl, *, text_box=None, font_size=0):
     """填充框底色并排版绘制文本。竖长框 + 中日文 → 竖排。
     填充用圆角矩形并向外扩 3px 盖住原字边缘残墨。"""
+    require_font()
     fill = border_color(img, box)
     x1, y1, x2, y2 = box
     ex = 3
@@ -565,9 +605,13 @@ def draw_region(draw, img, box, text, tl):
         draw.rectangle([x1 - ex, y1 - ex, x2 + ex, y2 + ex], fill=fill)
     lum = 0.299 * fill[0] + 0.587 * fill[1] + 0.114 * fill[2]
     color = (0, 0, 0) if lum > 128 else (255, 255, 255)
+    if text_box:
+        box = text_box
+        x1, y1, x2, y2 = box
     w, h = x2 - x1, y2 - y1
-    vertical = (tl in ("zh", "ja") and h >= w * 1.3 and _CJK_RE.search(text))
-    start = max(9, min(96, int(min(w, h) * 0.85)))
+    primary_language = tl.lower().replace("_", "-").split("-")[0]
+    vertical = (primary_language in ("zh", "ja") and h >= w * 1.3 and _CJK_RE.search(text))
+    start = min(200, max(8, int(font_size))) if font_size else max(9, min(96, int(min(w, h) * 0.85)))
     for size in range(start, 7, -1):
         font = find_font(size)
         if font is None:

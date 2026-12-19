@@ -57,6 +57,32 @@ def classify_error(exc, body=""):
                          "持续失败请更换接口 / Endpoint returned unexpected content")
     return "retry", f"{type(exc).__name__}: {exc}"
 
+def builtin_endpoint(endpoint):
+    """The public translator must never receive a key left over from a private API."""
+    url = urllib.parse.urlsplit((endpoint or "").strip() or DEFAULT_ENDPOINT)
+    return (url.hostname or "").rstrip(".") == urllib.parse.urlsplit(DEFAULT_ENDPOINT).hostname
+
+
+def validate_endpoint(api_type, endpoint, sl, tl):
+    endpoint = (endpoint or "").strip()
+    if api_type == "get":
+        endpoint = endpoint or DEFAULT_ENDPOINT
+        build_url(endpoint, "test", sl, tl)
+    url = urllib.parse.urlsplit(endpoint)
+    if (url.scheme not in ("http", "https") or not url.hostname or
+            api_type not in ("openai", "get") or
+            (api_type == "openai" and ("{" in endpoint or builtin_endpoint(endpoint)))):
+        raise ValueError("请填写完整的 HTTP(S) 接口地址 / Enter a valid HTTP(S) endpoint")
+    return endpoint
+
+
+def checked_api_url(api_type, endpoint, sl, tl):
+    try:
+        return validate_endpoint(api_type, endpoint, sl, tl)
+    except ValueError as exc:
+        raise ApiError("fatal", str(exc)) from None
+
+
 def translate_once(text, sl, tl, endpoint=None, api_key=None, api_header=None,
                    api_type="get", model=None, timeout=30, opener=None):
     """统一翻译调用。
@@ -68,12 +94,11 @@ def translate_once(text, sl, tl, endpoint=None, api_key=None, api_header=None,
     import urllib.error
     opener = opener or urllib.request.urlopen
 
+    endpoint = checked_api_url(api_type, endpoint, sl, tl)
+
     def run():
         if api_type == "openai":
-            url = (endpoint or "").strip()
-            if not url:
-                raise ApiError("fatal", "AI 翻译需要填写完整接口地址，"
-                               "例如 https://api.deepseek.com/chat/completions / URL is empty")
+            url = endpoint
             sys_prompt = ("You are a professional game translator. Translate the user's text "
                           f"from {sl} to {tl}. It is in-game dialogue/UI text: write natural, "
                           f"conversational {tl} that matches the speaker's tone. "
@@ -95,7 +120,7 @@ def translate_once(text, sl, tl, endpoint=None, api_key=None, api_header=None,
             with opener(req, timeout=max(timeout, 120)) as r:
                 return parse_response(r.read().decode("utf-8", "replace"))
         url = build_url(endpoint or DEFAULT_ENDPOINT, text, sl, tl)
-        req = urllib.request.Request(url, headers=build_headers(api_key, api_header))
+        req = urllib.request.Request(url, headers={} if builtin_endpoint(endpoint) else build_headers(api_key, api_header))
         with opener(req, timeout=timeout) as r:
             return parse_response(r.read().decode("utf-8", "replace"))
 
@@ -150,7 +175,8 @@ def _strip_json_comments(txt):
 
 def load_loose_json(path):
     """加载 MTool 翻译文件：宽容处理 BOM、CRLF、JSON 外层 // 注释、控制字符。"""
-    txt = open(path, encoding="utf-8-sig", errors="replace").read()
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        txt = f.read()
     return json.loads(_strip_json_comments(txt), strict=False)   # strict=False: 允许字符串内的原始控制字符
 
 
@@ -298,8 +324,7 @@ def translate_batch_openai(texts, sl, tl, endpoint, ctxs=None,
     import urllib.request
     import urllib.error
     opener = opener or urllib.request.urlopen
-    if not (endpoint or "").strip():
-        raise ApiError("fatal", "AI 翻译需要填写完整接口地址 / URL is empty")
+    endpoint = checked_api_url("openai", endpoint, sl, tl)
     items = []
     for i, t in enumerate(texts, 1):
         it = {"id": i, "text": t}
@@ -571,15 +596,37 @@ def engine_applier(key):
 ENGINE_EXTRACTORS = {k: e["extractor"] for k, e in ENGINES.items() if e.get("extractor")}
 
 # ---------- 可选的 Python 依赖（源码和 Windows 打包版） ----------
+def _python_candidates():
+    import shutil
+
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        yield os.path.join(local, "OmniTrans", "runtime", "Scripts", "python.exe")
+    for name in ("python", "python3"):
+        path = shutil.which(name)
+        if path and "windowsapps" not in path.lower():
+            yield path
+    for folder in (os.path.join(local or "", "Programs"), os.environ.get("ProgramFiles")):
+        if folder and os.path.isabs(folder):
+            for minor in (11, 12, 10, 13, 14):
+                for parent in ("Python", ""):
+                    yield os.path.join(folder, parent, f"Python3{minor}", "python.exe")
+
+
 @lru_cache(maxsize=1)
 def _external_python():
-    """定位可独立运行引擎的 Python，以及该解释器的三方包目录。"""
-    import shutil
-    import subprocess
+    """Return the same runtime for probing, installing and running optional engines."""
+    for command in dict.fromkeys(_python_candidates()):
+        if not os.path.isfile(command) or os.path.normcase(command) == os.path.normcase(sys.executable):
+            continue
+        paths = _probe_python(command)
+        if paths:
+            return command, paths
+    return None, ()
 
-    command = shutil.which("python")
-    if not command or os.path.normcase(command) == os.path.normcase(sys.executable):
-        return None, ()
+
+def _probe_python(command):
+    import subprocess
     probe = ("import json, os, site, sys;"
              "home = os.path.dirname(sys.executable);"
              "prefix = os.path.dirname(home) if os.path.basename(home).lower() == 'scripts' else home;"
@@ -592,10 +639,10 @@ def _external_python():
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         version, paths = json.loads(output.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None, ()
+        return ()
     if tuple(version) < (3, 10):
-        return None, ()
-    return command, tuple(path for path in paths if path and os.path.isabs(path))
+        return ()
+    return tuple(path for path in paths if path and os.path.isabs(path))
 
 
 def _dependency_available(module, *, engine=True):
@@ -667,13 +714,48 @@ def pip_install(pkg):
     return True, (result.stdout or "")[-200:]
 
 
+def project_path(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def is_project_file(root, path):
+    """Reject files outside the selected project, including other drives and junctions."""
+    if not path:
+        return False
+    root = project_path(root)
+    try:
+        return os.path.commonpath([root, project_path(path)]) == root
+    except ValueError:
+        return False
+
+
+def translation_manifest(trfile, suffix):
+    """Only a matching filename may identify an export manifest."""
+    folder, name = os.path.split(os.path.abspath(trfile))
+    for ending in ("_extracted_translated.json", "_translated.json"):
+        if name.lower().endswith(ending):
+            candidate = os.path.join(folder, name[:-len(ending)] + suffix)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
+from contextvars import ContextVar
+
+# Only the job's engine thread writes into this workspace.
+engine_context = ContextVar("engine_context", default=None)
+
+
 def base_dir():
-    """exe 旁边（PyInstaller 打包后 __file__ 在临时目录，须用 exe 自身位置）"""
+    if engine_context.get():
+        return engine_context.get()[0]
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
 
 def env_path():
+    if engine_context.get():
+        return engine_context.get()[1]
     return os.path.join(base_dir(), ".env")
 
 def load_env():
@@ -681,14 +763,15 @@ def load_env():
     cfg = {}
     p = env_path()
     if os.path.exists(p):
-        for line in open(p, encoding="utf-8-sig"):
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k in ENV_KEYS:
-                cfg[k] = v
+        with open(p, encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k, v = k.strip(), v.strip().strip('"').strip("'")
+                if k in ENV_KEYS:
+                    cfg[k] = v
     return cfg
 
 def save_env(cfg):
@@ -696,11 +779,12 @@ def save_env(cfg):
     p = env_path()
     keep = []
     if os.path.exists(p):
-        for line in open(p, encoding="utf-8-sig"):
-            s = line.strip()
-            if s and not s.startswith("#") and "=" in s and s.partition("=")[0].strip() in cfg:
-                continue
-            keep.append(line.rstrip("\n"))
+        with open(p, encoding="utf-8-sig") as f:
+            for line in f:
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s and s.partition("=")[0].strip() in cfg:
+                    continue
+                keep.append(line.rstrip("\n"))
     while keep and not keep[-1]:
         keep.pop()
     with open(p, "w", encoding="utf-8", newline="\n") as f:

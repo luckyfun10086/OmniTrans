@@ -158,9 +158,11 @@ except mt_config.ApiError as e:
     assert _t.time() - t0 < 10, '致命错误应立即中止而非重试5次'
     print('402 致密中止 ✓  消息:', e.args[0][:50])
 shutil.rmtree(tmp)
-# 4a-2) 敏感词 → 免费机翻兜底重译（fallback_endpoint 指向本地 GET 模拟端点）
+# 4c) A second local test server must not receive text or credentials by default.
 class FB(http.server.BaseHTTPRequestHandler):
+    requests = []
     def do_GET(self):
+        FB.requests.append((self.path, self.headers.get('Authorization')))
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)['q'][0]
         body = json.dumps(['【兜底】' + q]).encode()
         self.send_response(200)
@@ -174,21 +176,28 @@ class FB(http.server.BaseHTTPRequestHandler):
 srv4 = http.server.HTTPServer(('127.0.0.1', 0), FB)
 threading.Thread(target=srv4.serve_forever, daemon=True).start()
 
-tmp = tempfile.mkdtemp()
-src = os.path.join(tmp, 'f.json')
-json.dump({'hello world': '', 'BLOCKSKIP sensitive line': ''},
-          open(src, 'w', encoding='utf-8'), ensure_ascii=False)
-pipe = mt_gui.Pipe(src, os.path.join(tmp, 'w'), 'en', 'zh-CN', threading.Event(),
-                   lambda s, d, t, n: None, lambda m: None,
-                   endpoint=EP, api_key='k', api_type='openai', model='m',
-                   fallback_endpoint=f'http://127.0.0.1:{srv4.server_port}/t?q={{q}}')
-dst, ok, drop = pipe.run()
-out = json.load(open(dst, encoding='utf-8'))
-assert out['BLOCKSKIP sensitive line'].startswith('【兜底】'), out['BLOCKSKIP sensitive line']
-assert out['hello world'].startswith('【AI】')
-assert pipe.policy_skips == 1 and pipe.fallback_saved == 1
-print('敏感词→机翻兜底 ✓  fallback_saved =', pipe.fallback_saved)
-shutil.rmtree(tmp)
+for setting in (None, False, True):
+    with tempfile.TemporaryDirectory() as tmp, patch.object(mt_config, 'load_env', return_value={}):
+        src = os.path.join(tmp, 'f.json')
+        with open(src, 'w', encoding='utf-8') as fixture:
+            json.dump({'hello world': '', 'BLOCKSKIP sensitive line': ''}, fixture)
+        FB.requests.clear()
+        pipe = mt_gui.Pipe(src, os.path.join(tmp, 'w'), 'en', 'zh-CN', threading.Event(),
+                           lambda s, d, t, n: None, lambda m: None,
+                           endpoint=EP, api_key='k', api_type='openai', model='m',
+                           fallback=setting,
+                           fallback_endpoint=f'http://127.0.0.1:{srv4.server_port}/t?q={{q}}')
+        dst, ok, drop = pipe.run()
+        with open(dst, encoding='utf-8') as result:
+            out = json.load(result)
+        assert out['hello world'].startswith('【AI】')
+        assert pipe.policy_skips == 1 and pipe.fallback_saved == int(bool(setting))
+        if setting:
+            assert len(FB.requests) == 1 and FB.requests[0][1] is None
+            assert out['BLOCKSKIP sensitive line'].startswith('【兜底】')
+        else:
+            assert not FB.requests and out['BLOCKSKIP sensitive line'] == ''
+print('接口隔离 ✓ 默认不转发，显式配置的本地测试服务不接收 API Key')
 srv4.shutdown()
 srv3.shutdown()
 

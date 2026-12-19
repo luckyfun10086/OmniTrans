@@ -18,7 +18,23 @@ sys.path.insert(0, HERE)
 from renpy_extract import find_game_dir, load_scripts
 import renpy_rpyc as RC
 
-SDK = r"C:/Users/10930/AppData/Local/Temp/renpy_sdk/renpy-8.5.3-sdk"
+# Use only disposable copies. Never write translation files to a developer's SDK.
+from pathlib import Path
+source = Path(os.environ.get("RENPY_SDK", os.path.join(
+    tempfile.gettempdir(), "renpy_sdk", "renpy-8.5.3-sdk")))
+if not all((source / name / "game").is_dir() for name in ("tutorial","the_question")):
+    raise SystemExit("Set RENPY_SDK to the unpacked Ren'Py 8.5.3 SDK containing tutorial and the_question.")
+scratch = tempfile.TemporaryDirectory(prefix="OmniTrans-renpy-")
+SDK = ROOT = HERE = scratch.name
+for name in ("tutorial","the_question"):
+    shutil.copytree(source / name / "game", Path(SDK) / name / "game",
+                    ignore=lambda folder, entries: [s for s in entries
+                        if not (Path(folder) / s).is_dir() and not s.endswith((".rpy",".rpyc",".rpa"))])
+shutil.copy2(Path(ENG).parent / "mt_config.py", SDK)
+src_eng, ENG = ENG, os.path.join(ROOT, "engines")
+os.mkdir(ENG)
+for script in ("renpy_extract.py", "renpy_apply.py", "renpy_rpyc.py"):
+    shutil.copy2(os.path.join(src_eng,script), ENG)
 TUT = os.path.join(SDK, "tutorial")
 TQ = os.path.join(SDK, "the_question")
 FAILS = []
@@ -71,7 +87,7 @@ for ident, (who, old, new) in official.items():
     tr[old] = new
 for old, new in official_strings.items():
     tr.setdefault(old, new)
-trf = os.path.join(tempfile.gettempdir(), "_automt_tut_tr.json")
+trf = os.path.join(SDK, "_automt_tut_tr.json")
 json.dump(tr, open(trf, "w", encoding="utf-8"), ensure_ascii=False)
 
 r = subprocess.run([sys.executable, os.path.join(ENG, "renpy_apply.py"),
@@ -112,12 +128,8 @@ check("tl 含 strings 块", "translate chinese strings:" in body)
 # 游戏目录无任何原文件被改动
 check("非破坏性（tl 目录外无新文件）", os.path.exists(os.path.join(TQ, "game/tl/chinese/omnitrans_script.rpy")))
 
-# 清理
-shutil.rmtree(os.path.join(TUT, "game/tl/frenchtest"), ignore_errors=True)
-shutil.rmtree(os.path.join(TQ, "game/tl/chinese"), ignore_errors=True)
-for f in (trf, trf2, out, os.path.join(ROOT, "the_question_extracted.json")):
-    if os.path.exists(f):
-        os.remove(f)
+scratch.cleanup()
+
 
 print()
 if FAILS:

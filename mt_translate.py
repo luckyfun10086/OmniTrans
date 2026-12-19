@@ -24,17 +24,17 @@ IN = "mt_work/masked.json"
 ENV = mt_config.load_env()
 SL = ENV.get("MT_SL", "en")
 TL = ENV.get("MT_TL", "zh-CN")
-ENDPOINT = ENV.get("MT_ENDPOINT", "").strip() or mt_config.DEFAULT_ENDPOINT
 API_TYPE = ENV.get("MT_API_TYPE", "get")
+ENDPOINT = mt_config.validate_endpoint(API_TYPE, ENV.get("MT_ENDPOINT"), SL, TL)
 MODEL = ENV.get("MT_MODEL", "")
-HEADERS = mt_config.build_headers(ENV.get("MT_API_KEY"), ENV.get("MT_API_HEADER"))
+HEADERS = {} if mt_config.builtin_endpoint(ENDPOINT) else mt_config.build_headers(ENV.get("MT_API_KEY"), ENV.get("MT_API_HEADER"))
 BUILTIN = API_TYPE == "get" and ENDPOINT == mt_config.DEFAULT_ENDPOINT
 SEG = "--seg" in sys.argv
 segre = re.compile(r"(〔T[0-9a-f]{8}〕)")
 
 POLICY_SKIPS = [0]
 FALLBACK_SAVED = [0]
-FALLBACK = ENV.get("MT_FALLBACK", "1") != "0" \
+FALLBACK = ENV.get("MT_FALLBACK") == "1" \
     and not (API_TYPE == "get" and ENDPOINT == mt_config.DEFAULT_ENDPOINT)
 
 def _fallback(text):

@@ -19,37 +19,68 @@ import os, sys, zipfile
 _ENG = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_ENG))    # 项目根：mt_config 等
 sys.path.insert(0, _ENG)                     # 引擎同目录：comic_lib 等
-import json, glob
+import argparse
+import json
 import mt_config
 import comic_lib as lib
 import subtitle_extract as sx    # tl_suffix 复用
 
+def reserve_output(stem, tl, archive):
+    """Reserve a new sibling even when a queued input already has the target suffix."""
+    number = 1
+    while True:
+        suffix = "" if number == 1 else f".{number}"
+        target = f"{stem}{suffix}.{tl}"
+        try:
+            if archive:
+                return target + ".cbz", zipfile.ZipFile(target + ".cbz", "x", zipfile.ZIP_STORED)
+            os.mkdir(target)
+            return target, None
+        except FileExistsError:
+            number += 1
+
+
 def find_sidecar(trfile):
-    cands = [trfile.replace("_extracted_translated.json", "_comic.json"),
-             trfile.replace("_translated.json", "_comic.json")]
-    for c in cands:
-        if c != trfile and os.path.exists(c):
-            return c
-    g = sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(trfile)),
-                                      "*_comic.json")),
-               key=os.path.getmtime, reverse=True)
-    return g[0] if g else None
+    return mt_config.translation_manifest(trfile, "_comic.json")
 
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    path = sys.argv[1]
-    trfile = sys.argv[2]
+    parser = argparse.ArgumentParser(description="Export translated comic")
+    parser.add_argument("path")
+    parser.add_argument("translation")
+    parser.add_argument("--target-language")
+    args = parser.parse_args()
+    path, trfile = args.path, args.translation
     tr = mt_config.load_loose_json(trfile)
-    tl = sx.tl_suffix()
+    tl = sx.tl_suffix(args.target_language)
     side = find_sidecar(trfile)
     if not side:
         raise SystemExit(f"未找到 sidecar（*_comic.json）。请先运行 comic_extract.py，"
                          f"译文应来自其输出 {os.path.basename(trfile)}。")
-    src = json.load(open(side, encoding="utf-8"))
+    with open(side, encoding="utf-8") as f:
+        src = json.load(f)
+    if not os.path.exists(path) or mt_config.project_path(src["src"]) != mt_config.project_path(path):
+        raise SystemExit("漫画清单与所选素材不匹配，请重新提取 / Comic source mismatch")
     pages = src["pages"]
+    # Old manifests may contain relative page references. Match against the actual
+    # project before writing, then use the newly collected paths for rendering.
+    archive = os.path.isfile(path)
+    def page_key(pg):
+        if archive and pg["kind"] == "zip" and mt_config.project_path(pg["zip"]) == mt_config.project_path(path):
+            return pg["ref"]
+        if not archive and pg["kind"] == "file" and mt_config.is_project_file(path, pg["ref"]):
+            return mt_config.project_path(pg["ref"])
+        raise SystemExit("漫画页面不属于所选素材 / Comic page outside project")
+
+    current = {page_key(pg): pg for pg in lib.collect_pages(path)}
+    for page in pages:
+        key = page_key(page)
+        if key not in current:
+            raise SystemExit("找不到漫画页面，请重新提取 / Comic page missing")
+        page.update(current[key])
     if not pages:
         raise SystemExit("sidecar 里没有页面数据（提取时一页都没 OCR 成功？）")
     if lib.find_font(20) is None:
@@ -58,37 +89,20 @@ def main():
 
     from PIL import Image, ImageDraw
 
-    def pick(tr_key):
-        v = tr.get(tr_key, "")
-        return v.strip() if isinstance(v, str) else ""
-
-    def render_text(r):
-        """译文优先；绘制前先修复历史污染值（\"['译文','ja']\"）再清洗两端装饰。"""
-        zh = pick(r["text"])
-        txt = lib.clean_target(mt_config.repair_value(zh)) if zh else ""
-        if not txt:
-            txt = lib.clean_target(r["text"])
-        return txt, bool(zh)
-
     nreg = napplied = nskip_frag = nskip_art = 0
-    def try_render(d, img, r):
-        """返回 (画了没, 是否用了译文)；残片与画面上的字直接跳过。"""
-        nonlocal nreg, napplied, nskip_frag, nskip_art
-        nreg += 1
-        if len(r["text"].strip()) < 2:            # 单字残片（催/っ/ク/口…）
-            nskip_frag += 1
-            return
-        if not lib.is_bubble_area(img, r["box"]):  # 字直接画在画面上：不嵌免得盖画面
-            nskip_art += 1
-            return
-        txt, zh = render_text(r)
-        if txt:
-            lib.draw_region(d, img, r["box"], txt, tl)
-            napplied += bool(zh)
 
-    if src["src"].lower().endswith((".cbz", ".zip")):
-        out_path = os.path.splitext(src["src"])[0] + f".{tl}.cbz"
-        with zipfile.ZipFile(out_path, "w", zipfile.ZIP_STORED) as zout:
+    def try_render(d, img, r):
+        nonlocal nreg, napplied, nskip_frag, nskip_art
+        result = lib.paint_region(d, img, r, tr, tl)
+        nreg += 1
+        napplied += result == "translated"
+        nskip_frag += result == "fragment"
+        nskip_art += result == "art"
+
+
+    if archive:
+        out_path, output = reserve_output(os.path.splitext(src["src"])[0], tl, True)
+        with output as zout:
             for pg in pages:
                 img = lib.load_page_image(pg)
                 d = ImageDraw.Draw(img)
@@ -97,8 +111,7 @@ def main():
                 data, _ = lib.page_bytes(pg, img)
                 zout.writestr(pg["ref"], data)
     else:
-        out_path = src["src"].rstrip("\\/") + f".{tl}"
-        os.makedirs(out_path, exist_ok=True)
+        out_path, _ = reserve_output(src["src"].rstrip("\\/"), tl, False)
         for pg in pages:
             img = lib.load_page_image(pg)
             d = ImageDraw.Draw(img)
@@ -109,7 +122,7 @@ def main():
             dstf = os.path.join(out_path, rel)
             os.makedirs(os.path.dirname(dstf) or out_path, exist_ok=True)
             root, _ = os.path.splitext(dstf)
-            with open(root + ext, "wb") as f:
+            with open(root + ext, "xb") as f:
                 f.write(data)
     lib.close_zips()
     print(f"嵌字完成：{napplied}/{nreg} 处已翻译；跳过残片 {nskip_frag}、画面上的字 {nskip_art}；"

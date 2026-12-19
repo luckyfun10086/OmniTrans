@@ -7,6 +7,7 @@ names.local.txt
 
 # 工作目录（含原文/译文缓存，可能涉及未公开游戏文本）
 mt_work/
+mt_tasks*.json
 
 # 测试产物（ManualTransFile 为 MTool 导出的游戏文本，勿上传）
 ManualTransFile*.json
@@ -35,6 +36,7 @@ unity_manifest.json
 # 字幕/漫画 sidecar（含台词与文本框，同理绝不上传）
 *_subs.json
 *_comic.json
+*_comic.json.*.bak
 
 # 兴趣标签：本地词表与推荐缓存（个人数据）
 interest_tags.json

@@ -34,6 +34,9 @@ class WorkspaceTest(unittest.TestCase):
         self.root = mt_gui.TkinterDnD.Tk() if mt_gui.HAS_DND else mt_gui.tk.Tk()
         self.addCleanup(self.close_window)
         self.app = mt_gui.App(self.root)
+        stack.enter_context(patch.object(self.app.components, "scan"))
+        self.app.component_table = self.app.components.tree
+        self.app.queue_table = self.app.tasks.tree
         self.root.update()
 
     def close_window(self):
@@ -98,16 +101,20 @@ class WorkspaceTest(unittest.TestCase):
         pages = (
             ("drop", "pick_file_btn", "pick_folder_btn", "start_btn", "cancel_btn", "open_btn"),
             ("g_extract_btn", "g_translate_btn", "apply_btn", "mtool_btn", "engine_tree"),
-            ("media_extract_btn", "media_translate_btn", "media_apply_btn", "media_dep_lbl"),
-            ("comic_extract_btn", "comic_translate_btn", "comic_apply_btn", "comic_dep_lbl"),
+            ("media_extract_btn", "media_translate_btn", "media_apply_btn", "media_dep_lbl", "subtitle_edit_btn"),
+            ("comic_extract_btn", "comic_translate_btn", "comic_apply_btn", "comic_dep_lbl", "comic_edit_btn"),
             ("it_shelf_btn", "it_scan_btn", "it_kind_cmb", "it_rules_btn", "it_cand_btn", "ck_it_adult",
              "it_tag_tree", "it_works_btn", "it_online_btn", "it_work_tree", "it_add_btn", "it_del_btn",
              "it_go_btn", "it_hint_lbl"),
             ("type_cmb", "save_btn"),
             ("lib_tree", "lib_open_game_btn", "lib_open_out_btn", "lib_del_btn"),
             ("rv_tree", "rv_search", "rv_load_btn", "rv_pick_btn", "rv_save_btn"),
+            ("component_table",),
+            ("queue_table",),
         )
         sizes = [(self.root.winfo_width(), self.root.winfo_height()), self.root.minsize()]
+        if mt_gui.interest is None:
+            pages = pages[:4] + pages[5:]
         self.assertEqual(len(app.nb.tabs()), len(pages))
         for language in ("zh", "en"):
             if app.lang != language:
@@ -124,14 +131,14 @@ class WorkspaceTest(unittest.TestCase):
                             for attr in ("theme_btn", "lang_btn", "bar", "lbl_stage", "cancel_btn",
                                          "log_toggle_btn", "logbox", *controls):
                                 self.assert_control_visible(getattr(app, attr))
-                            if page == 5:
+                            if page == app._page_index("tab_cfg"):
                                 settings = self.root.nametowidget(app.nb.select())
                                 for key in ("bg_pick", "bg_clear"):
                                     self.assert_control_visible(self.button_named(settings, key))
 
     def test_preferences_survive_theme_and_language_switches(self):
         app = self.app
-        self.select_page(5)
+        self.select_page(app._page_index("tab_cfg"))
         selected = app.nb.select()
         self.assertTrue(app.model_entry.instate(["disabled"]))
         app.type_var.set("AI · OpenAI")
@@ -176,7 +183,7 @@ class WorkspaceTest(unittest.TestCase):
                 self.assertTrue(button.instate(["selected"]))
         for page in range(len(app.nav_buttons)):
             with self.subTest(shortcut=page + 1):
-                self.send_key(f"<Control-Key-{page + 1}>")
+                self.send_key(f"<Control-Key-{(page + 1) % 10}>")
                 self.assertEqual(app.nb.index(app.nb.select()), page)
 
         before = "Log entry before hiding the pane"
@@ -276,7 +283,7 @@ class WorkspaceTest(unittest.TestCase):
                 patch.object(app, "_run_engine_script") as launch:
             app.media_extract_btn.invoke()
         self.assertEqual(launch.call_args.args[:3], ("engines/media_extract.py",
-                         [str(media), "--source-language", "ja"], "extract"))
+                         [str(media), "--source-language", "ja", "--target-language", "zh-CN"], "extract"))
 
         source = self.storage / "translation.json"
         source.write_text("{}", encoding="utf-8")
@@ -321,7 +328,8 @@ class WorkspaceTest(unittest.TestCase):
                 patch.object(app, "_run_engine_script") as launch:
             app.media_extract_btn.invoke()
         dependency.assert_not_called()
-        self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py", [str(subtitle)], "extract"))
+        self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py",
+                         [str(subtitle), "--target-language", "zh-CN"], "extract"))
         media = subtitle.with_suffix(".mp4")
         media.touch()
         app.on_drop(str(media))
@@ -329,7 +337,45 @@ class WorkspaceTest(unittest.TestCase):
                 patch.object(app, "_run_engine_script") as launch:
             app.media_extract_btn.invoke()
         dependency.assert_not_called()
-        self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py", [str(subtitle)], "extract"))
+        self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py",
+                         [str(subtitle), "--target-language", "zh-CN"], "extract"))
+
+    def test_single_srt_translation_and_language_switch(self):
+        # Match the frozen app: bundled scripts and writable user data live separately.
+        bundle = str(Path(mt_gui.__file__).resolve().parent)
+        for attr, value in (("frozen", True), ("_MEIPASS", bundle)):
+            flag = patch.object(sys, attr, value, create=True)
+            flag.start()
+            self.addCleanup(flag.stop)
+        source = self.storage / "日本語 sample.srt"
+        original = "1\n00:00:01,200 --> 00:00:02,300\nこんにちは。\n\n"
+        source.write_text(original, encoding="utf-8")
+        app = self.app
+        app.on_drop(str(source))
+        self.root.update()
+        app.sl_var.set("日本語")
+        app.tl_var.set("English")
+        app.save_env()
+        self.assertEqual(mt_config.load_env()["MT_TL"], "en")
+        self.assertEqual(mt_config.load_env()["MT_SL"], "ja")
+        app.media_extract_btn.invoke()
+        self.wait_for(lambda: app.task is None)
+        self.assertTrue(app.src_file, self.dialogs["showerror"].call_args)
+        with patch.object(mt_gui.Pipe, "mt_batch", return_value=["Hello."]) as translate:
+            app.media_translate_btn.invoke()
+            app.tl_var.set("中文(简)")
+            self.wait_for(lambda: app.task is None)
+            translate.assert_called_once()
+        self.assertEqual(app.output_languages, ("ja", "en"))
+        self.assertEqual(app.library["games"][0]["tl"], "en")
+        self.dialogs["askyesno"].return_value = True
+        app.media_apply_btn.invoke()
+        self.wait_for(lambda: app.task is None)
+        self.dialogs["showerror"].assert_not_called()
+        self.assertEqual(source.read_text(encoding="utf-8"), original)
+        text = source.with_suffix(".en.srt").read_text(encoding="utf-8")
+        self.assertIn("00:00:01,200 --> 00:00:02,300\nHello.", text)
+        self.assertFalse(source.with_suffix(".zh.srt").exists())
 
     def test_japanese_comic_checks_optional_ocr_even_with_required_packages_present(self):
         app = self.app
@@ -337,13 +383,13 @@ class WorkspaceTest(unittest.TestCase):
         with patch.object(mt_config, "check_rapidocr", return_value=True), \
                 patch.object(mt_config, "check_pillow", return_value=True), \
                 patch.object(mt_config, "check_mangaocr", return_value=False), \
-                patch.object(mt_config, "install_mangaocr", return_value=(True, "")) as install:
-            self.dialogs["askyesno"].return_value = True
-            self.assertTrue(app._check_and_install_comic())
-            install.assert_called_once()
+                patch.object(app.components, "start", return_value=True) as install:
+            self.assertFalse(app._check_and_install_comic())
+            self.assertEqual(install.call_args.args[0], ["japanese"])
             mt_config.save_env({"MT_COMIC_OCR": "rapid"})
             self.assertTrue(app._check_and_install_comic())
             install.assert_called_once()
+
 
     def test_optional_worker_uses_app_data_directory_and_streams_unicode(self):
         bundled = self.storage / "bundle"
@@ -466,7 +512,7 @@ class WorkspaceTest(unittest.TestCase):
         app = self.app
         source = self.storage / "fixture background.png"
         Image.new("RGB", (96, 64), (47, 85, 111)).save(source)
-        self.select_page(5)
+        self.select_page(app._page_index("tab_cfg"))
         settings = self.root.nametowidget(app.nb.select())
         with patch.object(mt_gui.filedialog, "askopenfilename", return_value=str(source)):
             self.button_named(settings, "bg_pick").invoke()
@@ -478,7 +524,7 @@ class WorkspaceTest(unittest.TestCase):
         self.wait_for(lambda: bool(app.drop.find_all()))
         self.assert_control_visible(app.drop)
 
-        self.select_page(5)
+        self.select_page(app._page_index("tab_cfg"))
         self.button_named(settings, "bg_clear").invoke()
         self.select_page(0)
         self.assertNotIn("MT_BG", mt_config.load_env())
@@ -496,7 +542,7 @@ class WorkspaceTest(unittest.TestCase):
         created = source.stat()
         os.utime(unrelated, ns=(created.st_atime_ns, created.st_mtime_ns + 1_000_000_000))
         app.out_file = str(source)
-        self.select_page(7)
+        self.select_page(app._page_index("tab_review"))
         app.rv_load_btn.invoke()
         self.assertEqual(app.review_path, str(source))
         app.rv_search_var.set("morning")

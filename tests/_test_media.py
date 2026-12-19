@@ -148,6 +148,22 @@ try:
             {"speech_pad_ms": 750} if expected == "ja" else None
         ), options
     print("源语言 ✓  显式日语/自动覆盖 .env，兼容 zh-TW 地域码")
+    from unittest.mock import patch
+    broken = os.path.join(single, "broken.mp4")
+    open(broken, "wb").close()
+    sys.argv = ["media_extract.py", broken]
+    for error in ("decoder failed", ""):
+        with patch.object(FakeModel, "transcribe", side_effect=RuntimeError(error) if error else None,
+                          return_value=(iter([]), FakeInfo())):
+            try:
+                mx.main()
+            except SystemExit as exc:
+                assert "No usable subtitles" in str(exc) and error in str(exc), str(exc)
+            else:
+                raise AssertionError("Empty ASR must be retryable")
+            assert not os.path.exists(os.path.splitext(broken)[0]+".srt")
+    mx.main()
+    assert os.path.getsize(os.path.splitext(broken)[0]+".srt") > 0
 finally:
     mt_config.base_dir = _old_base
     mt_config.load_env = _old_env

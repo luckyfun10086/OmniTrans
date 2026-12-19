@@ -309,6 +309,11 @@ try:
         assert sorted(z.namelist()) == ["p1.png", "p2.png", "p3.png"], z.namelist()
         Image.open(io.BytesIO(z.read("p3.png"))).verify()
     assert hashlib.md5(open(cbz, "rb").read()).hexdigest() == hz
+    with open(outcbz,"wb") as existing:
+        existing.write(b"queued source")
+    ca.main()
+    assert open(outcbz,"rb").read() == b"queued source"
+    assert zipfile.is_zipfile(os.path.join(tmp,"vol1.2.zh.cbz"))
     print("CBZ ✓  成员保持原名，输出 vol1.zh.cbz，原档案未动")
 finally:
     mt_config.base_dir = _old_base

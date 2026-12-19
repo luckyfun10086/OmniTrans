@@ -16,9 +16,16 @@ import urllib.request, urllib.parse
 import webbrowser
 from collections import Counter
 
-import catalog
-import interest
 import mt_config
+
+# The portable translation build omits both optional discovery modules.
+try:
+    import catalog
+    import interest
+except ModuleNotFoundError as exc:
+    if exc.name not in ("catalog", "interest"):
+        raise
+    catalog = interest = None
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
@@ -32,7 +39,7 @@ except ImportError:
 # ---------------- 界面文案（中/英） ----------------
 S = {
     "zh": {
-        "title": "OmniTrans — 游戏一键机翻汉化",
+        "title": "OmniTrans — 本地化工作台",
         "lang_btn": "EN",
         "src": "源语言", "tgt": "目标语言",
         "names_hint": "（人名表：json 同目录或本工具目录 names.txt）",
@@ -238,7 +245,7 @@ S = {
         "installing": "正在安装 {}…", "installed": "{} 已安装",
     },
     "en": {
-        "title": "OmniTrans — One-click Game Translator",
+        "title": "OmniTrans — Localization workbench",
         "lang_btn": "中文",
         "src": "Source", "tgt": "Target",
         "names_hint": "(names list: names.txt next to the json or next to this tool)",
@@ -444,6 +451,42 @@ S = {
     },
 }
 
+import app_updates
+import component_center
+import task_center
+
+for _key, (_zh, _en) in {
+    "comic_studio": ("漫画校对", "Proof pages"),
+    "subtitle_studio": ("字幕精修", "Edit subtitles"),
+    "check_update": ("检查更新", "Check for updates"),
+    "tab_tasks": ("任务管理", "Tasks"),
+    "tasks_intro": ("批量提取与翻译，使用快速翻译页所选的语言。", "Queue files using the languages selected in Quick Translate."),
+    "queue_files": ("添加文件", "Add files"), "queue_export": ("同时导出字幕和漫画", "Export subtitles and comics"),
+    "queue_start": ("开始队列", "Start"), "queue_pause": ("暂停", "Pause"),
+    "queue_resume": ("继续", "Resume"), "queue_retry": ("重试失败任务", "Retry failed"),
+    "queue_remove": ("移除记录", "Remove"), "queue_source": ("素材", "Source"),
+    "queue_language": ("语言", "Languages"), "queue_attempts": ("次数", "Tries"),
+    "queue_time": ("最近更新", "Updated"), "queue_tip": ("双击打开结果目录或查看错误。移除记录会保留文件。", "Double-click for results or errors. Removing a record keeps files."),
+    "queue_no_work": ("没有待处理任务", "Nothing queued"), "pause_tip": ("将在本批翻译或引擎步骤结束后暂停。", "Pauses after this batch or engine step."),
+    "job_working": ("处理中", "Running"), "job_done": ("已完成", "Done"),
+    "job_failed": ("失败", "Failed"), "job_waiting": ("等待中", "Queued"),
+    "job_cancelled": ("已取消", "Cancelled"), "job_paused": ("暂停", "Paused"),
+    "tab_components": ("组件管理", "Components"),
+    "components_intro": ("检测本机环境，按需安装听译、漫画和游戏组件。", "Check your runtime and install the tools you need."),
+    "rescan": ("重新检测", "Rescan"), "install_selected": ("安装所选", "Install selected"),
+    "install_common": ("补齐常用组件", "Install essentials"),
+    "use_case": ("用途", "Feature"), "package": ("组件", "Package"), "state": ("状态", "Status"),
+    "unchecked": ("待检测", "Not checked"), "broken": ("加载失败", "Import failed"),
+    "runtime_auto": ("缺失时可通过 WinGet 自动安装", "Install with WinGet if missing"),
+    "component_tip": ("首次听译或日漫识别会下载模型。可按 Ctrl 多选组件。", "Models download on first use. Ctrl-click to select multiple tools."),
+    "select_component": ("请先选择要安装的组件。", "Select components first."),
+    "component_confirm": ("安装缺少的组件？\n{}\n\n将联网下载，可能需要数 GB。缺少 Python 时将通过 WinGet 为当前用户安装 Python 3.11。",
+                          "Install missing tools?\n{}\n\nDownloads can require several GB. If needed, WinGet installs Python 3.11 for the current user."),
+    "checking": ("正在检测，请稍候…", "Checking components…"),
+    "component_error": ("检测或安装失败，请查看日志后重试。", "Check the log and try again."),
+}.items():
+    S["zh"][_key], S["en"][_key] = _zh, _en
+
 # ---------------- 翻译管线（与命令行版同源） ----------------
 BS = chr(92)
 MASK_PATTERNS = [
@@ -534,17 +577,18 @@ class Pipe:
     """三段式管线；cb(stage, done, total, note)；log(msg)"""
     def __init__(self, src_json, workdir, sl, tl, cancel, cb, log,
                  endpoint=None, api_key=None, api_header=None, auto_names=True, lang="zh",
-                 api_type="get", model=None, fallback=True, fallback_endpoint=None):
+                 api_type="get", model=None, fallback=None, fallback_endpoint=None):
         self.src, self.work, self.sl, self.tl = src_json, workdir, sl, tl
         self.cancel, self.cb, self.log = cancel, cb, log
         self.api_type = api_type
         self.model = model
-        self.api_key = api_key
-        self.api_header = api_header
         self.endpoint = (endpoint or "").strip() or mt_config.DEFAULT_ENDPOINT
-        self.headers = mt_config.build_headers(api_key, api_header)
+        self.api_key = None if mt_config.builtin_endpoint(self.endpoint) else api_key
+        self.api_header = api_header
+        self.headers = mt_config.build_headers(self.api_key, api_header)
         self.auto_names = auto_names
-        self.fallback = fallback
+        self.fallback = (mt_config.load_env().get("MT_FALLBACK") == "1"
+                         if fallback is None else fallback)
         self.fallback_endpoint = (fallback_endpoint or "").strip() or mt_config.DEFAULT_ENDPOINT
         self.policy_skips = 0
         self.fallback_saved = 0
@@ -558,10 +602,11 @@ class Pipe:
         for cand in (os.path.join(os.path.dirname(self.src), "names.txt"),
                      os.path.join(base, "names.txt")):
             if os.path.exists(cand):
-                for line in open(cand, encoding="utf-8-sig"):
-                    n = line.strip()
-                    if n and not n.startswith("#"):
-                        names.append(n)
+                with open(cand, encoding="utf-8-sig") as f:
+                    for line in f:
+                        n = line.strip()
+                        if n and not n.startswith("#"):
+                            names.append(n)
                 break
         return names
 
@@ -624,12 +669,14 @@ class Pipe:
                 self.cb("clean", i, len(todo), "")
         mp, tp = os.path.join(self.work, "masked.json"), os.path.join(self.work, "tokens.json")
         if os.path.exists(mp):   # 断点：保留旧译文
-            prev = json.load(open(mp, encoding="utf-8"))
+            with open(mp, encoding="utf-8") as f:
+                prev = json.load(f)
             for k in masked:
                 if k in prev and isinstance(prev[k], str) and prev[k].strip():
                     masked[k] = prev[k]
         if os.path.exists(tp):
-            old = json.load(open(tp, encoding="utf-8"))
+            with open(tp, encoding="utf-8") as f:
+                old = json.load(f)
             old.update(tokens)
             tokens = old
         mt_config.dump_json_atomic(mp, masked)
@@ -864,7 +911,8 @@ class Pipe:
     # ---------- 第三段：回填 ----------
     def apply(self, masked, tokens, auto_seg_sweep=True):
         try:
-            name_zh = json.load(open(os.path.join(self.work, "names_map.json"), encoding="utf-8"))
+            with open(os.path.join(self.work, "names_map.json"), encoding="utf-8") as f:
+                name_zh = json.load(f)
         except FileNotFoundError:
             name_zh = {}
 
@@ -964,10 +1012,12 @@ PAGES = (
     ("tab_game", "game_intro"),
     ("tab_media", "media_intro"),
     ("tab_comic", "comic_intro"),
-    ("tab_interest", "interest_intro"),
+    *([("tab_interest", "interest_intro")] if interest is not None else []),
     ("tab_cfg", "settings_intro"),
     ("tab_lib", "lib_title"),
     ("tab_review", "rv_title"),
+    ("tab_components", "components_intro"),
+    ("tab_tasks", "tasks_intro"),
 )
 
 # 回车可直接开始翻译的板块：快速翻译 / 游戏汉化 / 音视频 / 漫画
@@ -1016,6 +1066,8 @@ class App:
         self.task = None
         self.src_file = None
         self.out_file = None
+        self.output_languages = None
+        self.pending_languages = None
         self.game_path = None
         self.game_engine = None
         self.game_extract_script = None
@@ -1038,7 +1090,38 @@ class App:
         self._apply_theme()
         self._build(env)
         self._apply_widget_colors()
+        self.root.protocol("WM_DELETE_WINDOW", self.request_close)
         self.root.after(100, self._poll)
+
+    def confirm_close(self, updating=False):
+        if self.task:
+            if updating or not messagebox.askyesno(
+                    "OmniTrans", "任务仍在运行，确定退出？" if self.lang == "zh" else
+                    "A task is running. Exit anyway?", parent=self.root):
+                return False
+        if self.review_dirty:
+            save = messagebox.askyesnocancel(
+                "OmniTrans", "退出前保存译文微调的修改？" if self.lang == "zh" else
+                "Save your translation edits before exiting?", parent=self.root)
+            if save is None:
+                return False
+            if save:
+                self.rv_save()
+                if self.review_dirty:
+                    return False
+        for child in self.root.winfo_children():
+            editor = getattr(child, "studio_editor", None)
+            if editor is not None:
+                editor.close()
+                if child.winfo_exists():
+                    return False
+            elif updating and isinstance(child, tk.Toplevel):
+                return False
+        return not (updating and self.task)
+
+    def request_close(self):
+        if self.confirm_close():
+            self.root.destroy()
 
     def T(self, key):
         return S[self.lang][key]
@@ -1379,7 +1462,8 @@ class App:
 
     def _library_load(self):
         try:
-            d = json.load(open(self._library_path(), encoding="utf-8"))
+            with open(self._library_path(), encoding="utf-8") as f:
+                d = json.load(f)
             if isinstance(d, dict) and isinstance(d.get("games"), list):
                 return d
         except Exception:
@@ -1422,10 +1506,10 @@ class App:
             "output": src_file or "",
         })
         # 兴趣标签：进馆时按规则自动补上（之前手动加的、移除过的都保留）
-        entry["kind"] = interest.kind_of(eng_key, self.game_path)
-        entry["sl"] = dict(LANGS).get(self.sl_var.get(), "auto")
-        entry["tl"] = dict(LANGS).get(self.tl_var.get(), "zh-CN")
-        interest.retag(entry, self._interest_rules())
+        entry["sl"], entry["tl"] = self.output_languages or self._languages()
+        if interest is not None:
+            entry["kind"] = interest.kind_of(eng_key, self.game_path)
+            interest.retag(entry, self._interest_rules())
         self._library_save()
         self._library_refresh()
         self.log(f"[library] 已收录「{name}」（{eng_name}，{ok} 条）")
@@ -1447,8 +1531,9 @@ class App:
             t.delete(iid)
         for i, g in enumerate(self.library["games"]):
             st = self.T("lib_st_applied") if g.get("applied") else self.T("lib_st_done")
+            tags = "、".join(interest.active_tags(g)) if interest is not None else ""
             t.insert("", "end", iid=f"lib{i}", values=(
-                g.get("name", "?"), "、".join(interest.active_tags(g)), g.get("engine_name", "?"),
+                g.get("name", "?"), tags, g.get("engine_name", "?"),
                 st, g.get("translated", 0), (g.get("translated_at") or "")[5:]))
         if not self.library["games"]:
             t.insert("", "end", iid="libempty", values=(self.T("lib_empty"), "", "", "", ""))
@@ -1618,7 +1703,7 @@ class App:
                                   style="Nav.TButton", width=18)
             button.pack(fill="x", pady=2)
             self.nav_buttons.append(button)
-            self.root.bind(f"<Control-Key-{i + 1}>", lambda e, page=i: self._show_page(page))
+            self.root.bind(f"<Control-Key-{(i + 1) % 10}>", lambda e, page=i: self._show_page(page))
         rail_tools = ttk.Frame(rail, style="Rail.TFrame")
         rail_tools.pack(side="bottom", fill="x")
         self.theme_btn = ttk.Button(rail_tools, command=self.toggle_theme,
@@ -1635,8 +1720,13 @@ class App:
         work.rowconfigure(1, weight=1)
         header = ttk.Frame(work, padding=(2, 0, 2, 12))
         header.grid(row=0, column=0, sticky="ew")
-        self.page_title = ttk.Label(header, style="Title.TLabel")
-        self.page_title.pack(anchor="w")
+        headline = ttk.Frame(header)
+        headline.pack(fill="x")
+        self.page_title = ttk.Label(headline, style="Title.TLabel")
+        self.page_title.pack(side="left",anchor="w")
+        self.update_btn = self._button(headline, "check_update", lambda: app_updates.prompt(self))
+        self.update_btn.pack(side="right")
+        ttk.Label(headline, text="v" + app_updates.VERSION, style="Hint.TLabel").pack(side="right",padx=9)
         self.page_caption = ttk.Label(header, style="Hint.TLabel", justify="left")
         self.page_caption.pack(anchor="w", fill="x", pady=(3, 0))
         header.bind("<Configure>", lambda e: self.page_caption.configure(wraplength=e.width - 8))
@@ -1645,9 +1735,13 @@ class App:
         self.nb.grid(row=1, column=0, sticky="nsew")
         self._recognition_hosts = {}
         self._input_labels = {}
-        for build in (self._build_quick, self._build_game, self._build_media,
-                      self._build_comic, self._build_interest, self._build_settings,
-                      self._build_library, self._build_review):
+        builders = {"tab_quick": self._build_quick, "tab_game": self._build_game,
+                    "tab_media": self._build_media, "tab_comic": self._build_comic,
+                    "tab_interest": self._build_interest, "tab_cfg": self._build_settings,
+                    "tab_lib": self._build_library, "tab_review": self._build_review,
+                    "tab_components": self._build_components, "tab_tasks": self._build_tasks}
+        for key, _ in PAGES:
+            build = builders[key]
             page = ttk.Frame(self.nb)
             self.nb.add(page)
             if build == self._build_settings:
@@ -1678,7 +1772,9 @@ class App:
         self.page_caption.configure(text=self.T(caption))
         for i, button in enumerate(self.nav_buttons):
             button.state(["selected"] if i == index else ["!selected"])
-        if index == self._page_index("tab_interest"):
+        if title == "tab_components" and not self.components.status:
+            self.components.scan()
+        elif title == "tab_interest":
             self._interest_sync()                 # 每次进板块：补标签、扫素材库
         elif index in (self._page_index("tab_media"), self._page_index("tab_comic")):
             self._refresh_dep_status()
@@ -1710,11 +1806,15 @@ class App:
         options = self._section(page, "quick_languages")
         row = ttk.Frame(options, style="Surface.TFrame")
         row.pack(fill="x")
-        self.sl_var = tk.StringVar(value="Auto · 自动")
-        self.tl_var = tk.StringVar(value="中文(简)")
+        env = mt_config.load_env()
+        labels = {code: label for label, code in LANGS}
+        self.sl_var = tk.StringVar(value=labels.get(env.get("MT_SL"), "Auto · 自动"))
+        target = env.get("MT_TL")
+        self.tl_var = tk.StringVar(value=labels.get(target, "中文(简)") if target != "auto" else "中文(简)")
         for key, value in (("src", self.sl_var), ("tgt", self.tl_var)):
             self._label(row, key, style="Surface.TLabel").pack(side="left", padx=(0, 7))
-            ttk.Combobox(row, textvariable=value, values=[n for n, _ in LANGS],
+            ttk.Combobox(row, textvariable=value,
+                         values=[n for n, code in LANGS if key == "src" or code != "auto"],
                          width=12, state="readonly").pack(side="left", padx=(0, 14))
         self.autonames_var = tk.BooleanVar(value=True)
         self.ck_autonames = ttk.Checkbutton(options, text=self.T("autonames"),
@@ -1774,8 +1874,69 @@ class App:
             self.engine_tree.insert("", "end", iid=key, values=(engine["name"],
                 self.T("g_supported" if engine["supported"] else "g_unsupported")))
 
+    def _build_tasks(self, page):
+        self.tasks = task_center.TaskCenter(self, page)
+
+    def _build_components(self, page):
+        self.components = component_center.Center(self, page)
+
+    def open_subtitle_studio(self):
+        from pathlib import Path
+        from subtitle_studio import SubtitleStudio
+
+        if self.task:
+            messagebox.showwarning("OmniTrans", self.T("busy"))
+            return
+        linked = self.game_path and self._engine_kind() == "media"
+        source = Path(self.game_path) if linked else None
+        media = None
+        if source and source.suffix.lower() in mt_config._MEDIA_EXTS:
+            media = source
+            source = source.with_suffix(".srt")
+        if not source or not source.is_file():
+            path = filedialog.askopenfilename(parent=self.root,
+                initialdir=str(source if source and source.is_dir() else source.parent) if source else None,
+                filetypes=[("Subtitles", "*.srt *.vtt *.ass *.ssa")])
+            if not path:
+                return
+            source = Path(path)
+            media = None
+            linked = bool(linked and Path(self.game_path).is_dir() and
+                          mt_config.is_project_file(self.game_path, source))
+        if not media:
+            media = next((source.with_suffix(ext) for ext in mt_config._MEDIA_EXTS
+                          if source.with_suffix(ext).is_file()), None)
+        try:
+            tr = mt_config.load_loose_json(self.out_file) if linked and self.out_file else {}
+            self.subtitle_studio = SubtitleStudio(self, source, media, tr)
+        except Exception as exc:
+            messagebox.showerror(self.T("subtitle_studio"), str(exc), parent=self.root)
+
     def _build_media(self, page):
         self._build_stream_page(page, "media")
+
+    def open_comic_studio(self):
+        from pathlib import Path
+        from comic_studio import ComicStudio
+
+        if self.task:
+            messagebox.showwarning("OmniTrans", self.T("busy"))
+            return
+        selected = self.game_path if self._engine_kind() == "comic" else None
+        manifest = None
+        if selected and self.src_file and self.src_file.endswith("_extracted.json"):
+            manifest = self.src_file[:-len("_extracted.json")] + "_comic.json"
+        if not manifest or not Path(manifest).is_file():
+            manifest = filedialog.askopenfilename(parent=self.root, initialdir=mt_config.base_dir(),
+                           title=self.T("comic_studio"), filetypes=[("OCR", "*_comic.json")])
+            if not manifest:
+                return
+        try:
+            translations = mt_config.load_loose_json(self.out_file) if selected and self.out_file else {}
+            tl = (self.output_languages or self._languages())[1]
+            self.comic_studio = ComicStudio(self, manifest, selected, translations, tl)
+        except Exception as exc:
+            messagebox.showerror(self.T("comic_studio"), str(exc), parent=self.root)
 
     def _build_comic(self, page):
         self._build_stream_page(page, "comic")
@@ -1787,6 +1948,12 @@ class App:
         row.pack(fill="x")
         self._button(row, "pick_file", self.pick).pack(side="left")
         self._button(row, "pick_folder", self.pick_folder).pack(side="left", padx=6)
+        if kind == "media":
+            self.subtitle_edit_btn = self._button(row, "subtitle_studio", self.open_subtitle_studio)
+            self.subtitle_edit_btn.pack(side="right")
+        else:
+            self.comic_edit_btn = self._button(row, "comic_studio", self.open_comic_studio)
+            self.comic_edit_btn.pack(side="right")
         self._build_input_labels(section, row, kind)
         host = ttk.Frame(section, style="Surface.TFrame")
         host.pack(fill="x")
@@ -2546,6 +2713,8 @@ class App:
                                           ("status", "lib_col_status", 104),
                                           ("count", "lib_col_count", 42),
                                           ("date", "lib_col_date", 92)), height=6)
+        if interest is None:
+            self.lib_tree.configure(displaycolumns=("name", "engine", "status", "count", "date"))
         self._library_refresh()
 
     def _build_review(self, page):
@@ -2641,6 +2810,9 @@ class App:
             if paths and not data.startswith("{") and not os.path.exists(paths[0]):
                 paths = (data,)
         if paths:
+            if hasattr(self, "tasks") and self.nb.index(self.nb.select()) == self._page_index("tab_tasks"):
+                self.tasks.add(paths)
+                return
             if len(paths) > 1:
                 self.log(self.T("drop_multi").format(len(paths), os.path.basename(paths[0])))
             self.on_drop(paths[0])
@@ -2653,14 +2825,18 @@ class App:
         for widget, key in self.text_widgets:
             widget.configure(text=self.T(key))
         self._update_theme_button()
+        self.components.render()
+        self.tasks.render()
         self._sync_page()
         self._update_drop_text()
         self._apply_widget_colors()
         self.log_toggle_btn.configure(text=self.T("log_close" if self.log_visible else "log_open"))
         for i, key in enumerate(("log_copy", "log_select_all", "log_clear")):
             self._log_menu.entryconfigure(i, label=self.T(key))
-        for tree in (self.engine_tree, self.lib_tree, self.rv_tree, self.it_tag_tree,
-                     self.it_work_tree, self.it_reco_tree):
+        trees = [self.engine_tree, self.lib_tree, self.rv_tree]
+        if interest is not None:
+            trees.extend((self.it_tag_tree, self.it_work_tree, self.it_reco_tree))
+        for tree in trees:
             for column, key in tree.heading_keys:
                 tree.heading(column, text=self.T(key))
         for key, engine in mt_config.ENGINES.items():
@@ -2674,6 +2850,8 @@ class App:
         self._library_refresh()
         self._review_status()
         self.rv_dirty_var.set(self.T("rv_dirty").format(self.review_dirty) if self.review_dirty else "")
+        if interest is None:
+            return
         self._interest_statics()                 # 下拉框文字、素材库占位提示
         self._interest_refresh()
         self._interest_show_online()
@@ -2736,7 +2914,7 @@ class App:
                     self.game_engine = eng
                     self.game_extract_script = extract
                     self.apply_script = mt_config.engine_applier(eng)
-                    self.src_file = self.out_file = None
+                    self.src_file = self.out_file = self.output_languages = None
                     self.source_var.set(self.T("source_empty"))
                     self.barvar.set(0)
                     self.detail_var.set("")
@@ -2791,7 +2969,7 @@ class App:
             (self.g_translate_btn, ready_src and game),
             (self.media_translate_btn, ready_src and media),
             (self.comic_translate_btn, ready_src and comic),
-            (self.cancel_btn, self.task == "translate" and not self.cancel.is_set()),
+            (self.cancel_btn, self.task in ("translate", "queue") and not self.cancel.is_set()),
             (self.open_btn, idle and self.out_file),
             (self.g_extract_btn, ready_input and game),
             (self.media_extract_btn, ready_input and media),
@@ -2832,115 +3010,32 @@ class App:
             return
         self._run_extractor(self.game_path, self.game_extract_script)
 
+    def _needs_components(self, keys, optional=False):
+        def resume():
+            self.nb.select(self._engine_page())
+            self._run_extractor(self.game_path, self.game_extract_script)
+        started = self.components.start(keys, resume)
+        return optional and not started
+
     def _check_and_install_unitypy(self):
-        """检测 UnityPy；缺失时弹窗询问是否自动安装。返回 True=可用。"""
-        if mt_config.check_unitypy():
-            return True    # 已安装（或系统路径中找到）
-        # 弹窗
-        answer = messagebox.askyesno(
-            "UnityPy Required / 需要安装 UnityPy",
-            "Unity 引擎文本提取需要 UnityPy 库（当前未检测到）。\n"
-            "Unity text extraction requires the UnityPy library (not found).\n\n"
-            "是否自动安装？（需要 Python 和 pip，约 50MB）\n"
-            "Install automatically? (requires Python & pip, ~50MB)")
-        if not answer:
-            self.log("[unity] 用户取消安装 UnityPy")
-            return False
-        self.log("[unity] 正在安装 UnityPy…（可能需要 1-3 分钟）")
-        self._set_stage("installing", "UnityPy")
-        self.barvar.set(10)
-        self.root.update_idletasks()
-        ok, msg = mt_config.install_unitypy()
-        if ok:
-            self.log("[unity] UnityPy 安装成功 ✓")
-            self._set_stage("installed", "UnityPy", tone="ok")
-            return True
-        self.log(f"[unity] 安装失败: {msg}")
-        messagebox.showerror(
-            "Install Failed / 安装失败",
-            f"UnityPy 安装失败:\n{msg}\n\n"
-            "请手动运行 / Please run manually:\n  pip install UnityPy")
-        return False
+        return mt_config.check_unitypy() or self._needs_components(["unity"])
 
     def _check_and_install_fw(self):
-        """检测 faster-whisper；缺失时弹窗询问是否自动安装。返回 True=可用。"""
-        if mt_config.check_fasterwhisper():
-            return True
-        answer = messagebox.askyesno(
-            "faster-whisper Required / 需要安装 faster-whisper",
-            "音视频听译需要 faster-whisper 库（当前未检测到）。\n"
-            "Video/audio transcription requires faster-whisper (not found).\n\n"
-            "是否自动安装？（需要 Python 和 pip，约 150MB；\n"
-            "首次听译还会自动下载语音模型，small 档约 244MB，之后有缓存）\n"
-            "Install automatically? (~150MB via pip; a speech model\n"
-            "(~244MB for 'small') is downloaded on first transcription, then cached)")
-        if not answer:
-            self.log("[media] 用户取消安装 faster-whisper")
-            return False
-        self.log("[media] 正在安装 faster-whisper…（可能需要几分钟）")
-        self._set_stage("installing", "faster-whisper")
-        self.barvar.set(10)
-        self.root.update_idletasks()
-        ok, msg = mt_config.install_fasterwhisper()
-        if ok:
-            self.log("[media] faster-whisper 安装成功 ✓")
-            self._set_stage("installed", "faster-whisper", tone="ok")
-            return True
-        self.log(f"[media] 安装失败: {msg}")
-        messagebox.showerror(
-            "Install Failed / 安装失败",
-            f"faster-whisper 安装失败:\n{msg}\n\n"
-            "请手动运行 / Please run manually:\n  pip install faster-whisper")
-        return False
+        return mt_config.check_fasterwhisper() or self._needs_components(["speech"])
 
     def _check_and_install_comic(self):
-        """检测漫画依赖（rapidocr-onnxruntime + Pillow）；缺失时弹窗询问是否自动安装。"""
         missing = []
         if not mt_config.check_rapidocr():
-            missing.append(("rapidocr-onnxruntime", mt_config.install_rapidocr))
+            missing.append("ocr")
         if not mt_config.check_pillow(engine=True):
-            missing.append(("Pillow", mt_config.install_pillow))
-        names = " + ".join(n for n, _ in missing)
-        if missing and not messagebox.askyesno(
-            "Comic deps / 漫画翻译依赖",
-            f"漫画嵌字需要 {names}（当前未检测到）。\n"
-            f"Comics lettering requires {names} (not found).\n\n"
-            "是否自动安装？（需要 Python 和 pip，约 100MB）\n"
-            "Install automatically? (Python & pip required, ~100MB)"):
-            self.log(f"[comic] 用户取消安装 {names}")
-            return False
-        for name, installer in missing:
-            self.log(f"[comic] 正在安装 {name}…")
-            self._set_stage("installing", name)
-            self.barvar.set(10)
-            self.root.update_idletasks()
-            ok, msg = installer()
-            if not ok:
-                self.log(f"[comic] 安装失败: {msg}")
-                messagebox.showerror(
-                    "Install Failed / 安装失败",
-                    f"{name} 安装失败:\n{msg}\n\n"
-                    "请手动运行 / Please run manually:\n"
-                    f"  pip install {name}")
-                return False
-            self.log(f"[comic] {name} 安装成功 ✓")
-        # 可选增强：日漫（竖排）识别专用模型
-        mode = mt_config.load_env().get("MT_COMIC_OCR", "auto").strip().lower()
-        japanese = dict(LANGS)[self.sl_var.get()] == "ja"
-        if mode != "rapid" and (mode == "manga" or japanese or missing) and not mt_config.check_mangaocr():
-            if messagebox.askyesno(
-                    "manga-ocr — 日漫识别增强 / JA manga OCR",
-                    "检测到日文漫画时，manga-ocr（漫画专用识别，竖排可靠）效果远好于默认 OCR。\n"
-                    "manga-ocr greatly improves Japanese-manga (vertical text) recognition.\n\n"
-                    "是否安装？（含 PyTorch 约 700MB，首次识别再下载模型约 440MB。\n"
-                    "跳过也能翻译，但竖排日文识别质量有限）\n"
-                    "Install? (PyTorch ~700MB + model ~440MB; skip = limited JA quality)"):
-                self.log("[comic] 正在安装 manga-ocr…（较大，可能需要几分钟）")
-                self._set_stage("installing", "manga-ocr")
-                self.root.update_idletasks()
-                ok, msg = mt_config.install_mangaocr()
-                self.log(f"[comic] manga-ocr 安装{'成功 ✓' if ok else '失败: ' + msg}")
-        return True
+            missing.append("image")
+        mode = mt_config.load_env().get("MT_COMIC_OCR", "auto").lower()
+        japanese = mode == "manga" or (mode != "rapid" and self._languages()[0] == "ja")
+        optional = not missing
+        if japanese and not mt_config.check_mangaocr():
+            missing.append("japanese")
+        return not missing or self._needs_components(missing, optional)
+
 
     def _resolve_script(self, script):
         """定位引擎脚本：打包 exe 优先查 PyInstaller 数据区(_MEIPASS)，其次 exe 旁，最后源码目录"""
@@ -2955,6 +3050,31 @@ class App:
                 return c
         return None
 
+    def _execute_engine(self, script, script_path, args, cap):
+        import importlib.util
+        old_argv, old_stdout = sys.argv, sys.stdout
+        error = None
+        try:
+            if getattr(sys, "frozen", False) and script in EXTERNAL_ENGINES:
+                self._run_external_engine(script_path, args, cap)
+            else:
+                spec = importlib.util.spec_from_file_location(os.path.basename(script), script_path)
+                mod = importlib.util.module_from_spec(spec)
+                sys.argv = [script, *args]
+                sys.stdout = cap
+                spec.loader.exec_module(mod)
+                mod.main()
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                error = "\n".join([*cap.tail(4), str(exc)])
+        except Exception:
+            error = traceback.format_exc()[-1500:]
+        finally:
+            sys.stdout, sys.argv = old_stdout, old_argv
+            cap.flush()
+        if error is not None:
+            raise RuntimeError(error)
+
     def _run_engine_script(self, script, args, task, on_success):
         script_path = self._resolve_script(script)
         if not script_path:
@@ -2962,30 +3082,11 @@ class App:
             return
 
         def worker():
-            import importlib.util
             cap = _StreamCap(self.q)
-            old_argv, old_stdout = sys.argv, sys.stdout
-            error = None
             try:
-                if getattr(sys, "frozen", False) and script in EXTERNAL_ENGINES:
-                    self._run_external_engine(script_path, args, cap)
-                else:
-                    spec = importlib.util.spec_from_file_location(os.path.basename(script), script_path)
-                    mod = importlib.util.module_from_spec(spec)
-                    sys.argv = [script, *args]
-                    sys.stdout = cap
-                    spec.loader.exec_module(mod)
-                    mod.main()
-            except SystemExit as exc:
-                if exc.code not in (None, 0):
-                    error = "\n".join(cap.tail(5)) or str(exc)
-            except Exception:
-                error = traceback.format_exc()[-1500:]
-            finally:
-                sys.stdout, sys.argv = old_stdout, old_argv
-                cap.flush()
-            if error is not None:
-                self.q.put(("error", error))
+                self._execute_engine(script, script_path, args, cap)
+            except RuntimeError as exc:
+                self.q.put(("error", str(exc)))
                 return
             for line in cap.buf_tail():
                 self.log(f"  | {line}")
@@ -3010,16 +3111,16 @@ class App:
             raise SystemExit("需要将 Python 3.10+ 添加到 PATH / Add Python 3.10+ to PATH.")
         bootstrap = (
             "import os, runpy, site, sys;"
-            "base, script, *args = sys.argv[1:];"
+            "base, env_path, script, *args = sys.argv[1:];"
             "site.addsitedir(site.getusersitepackages());"
             "sys.path.insert(0, os.path.dirname(os.path.dirname(script)));"
             "import mt_config;"
-            "mt_config.base_dir = lambda: base;"
+            "mt_config.base_dir = lambda: base;mt_config.env_path = lambda: env_path;"
             "sys.argv = [script, *args];"
             "runpy.run_path(script, run_name='__main__')"
         )
         command = [python, "-I", "-u", "-X", "utf8", "-c", bootstrap,
-                   mt_config.base_dir(), script, *args]
+                   mt_config.base_dir(), mt_config.env_path(), script, *args]
         if os.name == "nt":
             from ctypes import windll
             windll.kernel32.SetDllDirectoryW(None)
@@ -3064,6 +3165,8 @@ class App:
         args = [game_path]
         if script in ("engines/media_extract.py", "engines/comic_extract.py"):
             args.extend(("--source-language", dict(LANGS)[self.sl_var.get()]))
+        if script in ("engines/subtitle_extract.py", "engines/media_extract.py"):
+            args.extend(("--target-language", self._languages()[1]))
         self._run_engine_script(script, args, "extract", find_output)
 
     def pick(self):
@@ -3092,12 +3195,109 @@ class App:
 
     def set_file(self, path):
         self.src_file, self.out_file = path, None
+        self.output_languages = None
         self.source_var.set(path)
         self.detail_var.set("")
         self.barvar.set(0)
         self._set_stage("ready", os.path.basename(path))
         self._update_actions()
         self.log(f"[file] {path}")
+
+    def _languages(self):
+        codes = dict(LANGS)
+        return codes[self.sl_var.get()], codes[self.tl_var.get()]
+
+    def _translation_workdir(self, sl, tl):
+        # Extracted JSON names can coincide across different source directories.
+        identity = [os.path.normcase(os.path.realpath(p)) if p else ""
+                    for p in (self.src_file, self.game_path)]
+        key = json.dumps([*identity, sl, tl], ensure_ascii=False).encode("utf-8")
+        return os.path.join(mt_config.base_dir(), "mt_work", hashlib.sha256(key).hexdigest()[:20])
+
+    def run_queued(self, job, gate):
+        """Capture UI settings on the Tk thread. Save neither tokens nor endpoints in history."""
+        settings = dict(endpoint=self.url_var.get().strip(), api_key=self.key_var.get().strip(),
+                        api_header=self.hdr_var.get().strip(), auto_names=self.autonames_var.get(),
+                        lang=self.lang, api_type=dict(API_TYPES)[self.type_var.get()], model=self.model_var.get().strip())
+        def execute():
+            try:
+                mt_config.validate_endpoint(settings["api_type"], settings["endpoint"], job["sl"], job["tl"])
+                output = self._batch_item(job, gate, settings)
+                self.q.put(("job_end", ("done", output, "")))
+            except Cancel:
+                self.q.put(("job_end", ("cancelled", "", "")))
+            except (Exception, SystemExit) as exc:
+                msg = str(exc)
+                for key in ("api_key", "endpoint"):
+                    if settings[key]:
+                        msg = msg.replace(settings[key], "***")
+                msg = re.sub(r"https?://\S+", "[URL]", msg)
+                self.q.put(("job_end", ("failed", "", msg[-700:])))
+        self._start_worker("queue", execute)
+
+    def _batch_item(self, job, gate, settings):
+        from pathlib import Path
+        source = Path(job["src"])
+        if not source.exists():
+            raise FileNotFoundError(str(source))
+        base = Path(mt_config.base_dir())
+        folder = base / "mt_work" / "queue" / job["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        sl, tl = job["sl"], job["tl"]
+
+        def checkpoint():
+            if gate.is_set():
+                raise Cancel()
+
+        def engine(script, args):
+            checkpoint()
+            script_path = self._resolve_script(script)
+            if not script_path:
+                raise FileNotFoundError(script)
+            cap = _StreamCap(self.q)
+            token = mt_config.engine_context.set((str(folder), mt_config.env_path()))
+            try:
+                self._execute_engine(script, script_path, args, cap)
+            finally:
+                mt_config.engine_context.reset(token)
+            checkpoint()
+
+        checkpoint()
+        kind = None
+        if source.is_file() and source.suffix.lower() == ".json":
+            src = folder / source.name
+            import shutil
+            shutil.copyfile(source, src)
+            names = source.parent / "names.txt"
+            if names.is_file():
+                shutil.copyfile(names, folder / "names.txt")
+        else:
+            kind, name, available, reason = mt_config.detect_engine(str(source))
+            if not available or not mt_config.engine_extractor(kind):
+                raise ValueError(f"{name or 'Unknown format'} · {reason or source.name}")
+            if source.is_file() and kind not in ("media", "subtitle", "comic"):
+                source = source.parent
+            if kind == "media" and source.is_file() and source.with_suffix(".srt").is_file():
+                kind = "subtitle"
+            args = [str(source)]
+            if kind in ("media","comic"):
+                args += ["--source-language",sl]
+            if kind in ("media","subtitle"):
+                args += ["--target-language",tl]
+            engine(mt_config.engine_extractor(kind), args)
+            matches = list(folder.glob("*[_.]extracted.json"))
+            if len(matches) != 1:
+                raise ValueError("无法确定提取文件 / Expected a single extraction")
+            src = matches[0]
+        pipe = Pipe(str(src), str(folder / "cache"), sl, tl, gate, self._cb, self.log, **settings)
+        dst, ok, dropped = pipe.run()
+        checkpoint()
+        if dropped or pipe.policy_skips:
+            self.log(f"Skipped · {dropped + pipe.policy_skips}")
+        if job["export"] and kind in ("subtitle", "media", "comic"):
+            script = mt_config.ENGINES[kind]["applier"]
+            engine(script, [str(source), dst, "--target-language", tl])
+        return dst
 
     def start(self):
         if self.task:
@@ -3106,23 +3306,17 @@ class App:
             messagebox.showinfo("Info", self.T("msg_nofile"))
             self.nb.select(0)
             return
-        sl = dict(LANGS)[self.sl_var.get()]
-        tl = dict(LANGS)[self.tl_var.get()]
+        sl, tl = self._languages()
         api_type = dict(API_TYPES)[self.type_var.get()]
         endpoint = self.url_var.get().strip()
         try:
-            if api_type == "get":
-                mt_config.build_url(endpoint or mt_config.DEFAULT_ENDPOINT, "test", sl, tl)
-            else:
-                url = urllib.parse.urlsplit(endpoint)
-                if url.scheme not in ("http", "https") or not url.hostname or "{q}" in endpoint:
-                    raise ValueError(self.T("ai_requirements"))
+            mt_config.validate_endpoint(api_type, endpoint, sl, tl)
         except ValueError as e:
             messagebox.showerror(self.T("msg_badurl"), str(e))
             return
 
-        h = hashlib.md5(self.src_file.encode()).hexdigest()[:8]
-        work = os.path.join(mt_config.base_dir(), "mt_work", h)
+        work = self._translation_workdir(sl, tl)
+        self.pending_languages = (sl, tl)
         pipe = Pipe(self.src_file, work, sl, tl, self.cancel, self._cb, self.log,
                     endpoint=endpoint, api_key=self.key_var.get().strip(),
                     api_header=self.hdr_var.get().strip(), auto_names=self.autonames_var.get(),
@@ -3148,7 +3342,12 @@ class App:
         self.q.put(("prog", (stage, done, total, note)))
 
     def cancel_now(self):
-        if self.task == "translate" and not self.cancel.is_set():
+        if self.task == "queue":
+            self.tasks.cancel()
+            self.cancel.set()
+            self._set_stage("log_cancel", tone="hint")
+            self._update_actions()
+        elif self.task == "translate" and not self.cancel.is_set():
             self.cancel.set()
             self._set_stage("log_cancel", tone="hint")
             self._update_actions()
@@ -3209,7 +3408,11 @@ class App:
 
     def _run_applier(self, game_path, trfile, script):
         self.log(f"[apply] {script} {game_path} {trfile}")
-        self._run_engine_script(script, [game_path, trfile], "apply",
+        args = [game_path, trfile]
+        if script in ("engines/subtitle_apply.py", "engines/comic_apply.py"):
+            languages = self.output_languages if trfile == self.out_file else None
+            args.extend(("--target-language", (languages or self._languages())[1]))
+        self._run_engine_script(script, args, "apply",
                                 lambda cap: ("applied", game_path))
 
     def open_out(self):
@@ -3218,7 +3421,10 @@ class App:
 
     def save_env(self):
         try:
+            sl, tl = self._languages()
             mt_config.save_env({
+                "MT_SL": sl,
+                "MT_TL": tl,
                 "MT_ENDPOINT": self.url_var.get().strip(),
                 "MT_API_KEY": self.key_var.get().strip(),
                 "MT_API_HEADER": self.hdr_var.get().strip(),
@@ -3243,6 +3449,9 @@ class App:
             self.root.after(100, self._poll)
 
     def _handle_event(self, kind, payload):
+        if kind == "job_end":
+            self.tasks.finish(*payload)
+            return
         if kind == "log":
             self.logbox.config(state="normal")
             self.logbox.insert("end", f"[{time.strftime('%H:%M:%S')}] {payload}\n")
@@ -3264,6 +3473,8 @@ class App:
         if kind == "done":
             dst, ok, drop = payload
             self.out_file = dst
+            self.output_languages = self.pending_languages
+            self.pending_languages = None
             self._update_actions()
             self.library_add(dst, ok, drop)
             self.barvar.set(100)

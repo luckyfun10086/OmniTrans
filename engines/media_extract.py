@@ -21,7 +21,6 @@ import os, sys
 _ENG = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_ENG))    # 项目根：mt_config 等
 sys.path.insert(0, _ENG)                     # 引擎同目录：subtitle_lib 等
-import json
 import mt_config
 import subtitle_extract as sx
 
@@ -75,7 +74,9 @@ def transcribe_to_srt(path, out_srt, *, source_language=None):
         if seg.end >= next_report:
             print(f"    … {seg.end / 60:.0f} 分钟处，已 {len(cues)} 条")
             next_report = seg.end + 120.0
-    with open(out_srt, "w", encoding="utf-8", newline="") as f:
+    if not cues:
+        return 0, getattr(info, "language", "?")
+    with open(out_srt, "x", encoding="utf-8", newline="") as f:
         for i, (a, b, t) in enumerate(cues, 1):
             f.write(f"{i}\r\n{a} --> {b}\r\n{t}\r\n\r\n")
     return len(cues), getattr(info, "language", "?")
@@ -102,6 +103,7 @@ def main():
     parser = argparse.ArgumentParser(description="Transcribe media audio to SRT / 音视频听译")
     parser.add_argument("path", nargs="?", default=".")
     parser.add_argument("--source-language", help="Source language code, or auto")
+    parser.add_argument("--target-language")
     args = parser.parse_args()
     path = args.path
     files = collect_media(path)
@@ -109,6 +111,7 @@ def main():
         raise SystemExit("未找到音视频文件（支持 " + "/".join(VIDEO_EXTS[:6]) + " 等）。"
                          "若已有 .srt 字幕请直接拖字幕目录。")
     nasr = 0
+    last_error = ""
     for f in files:
         srt = os.path.splitext(f)[0] + ".srt"
         if os.path.exists(srt):
@@ -122,15 +125,17 @@ def main():
             raise SystemExit("缺少 faster-whisper：请 pip install faster-whisper"
                              "（GUI 拖入音视频时会弹窗自动安装）")
         except Exception as e:
-            print(f"  ! 听译失败 {os.path.basename(f)}，跳过: {e}")
+            last_error = f"{os.path.basename(f)}: {e}"
+            print(f"  ! 听译失败，跳过 {last_error}")
     # 新生成的 + 原有的 .srt 统一走字幕引擎提取（同一个 sidecar/回写链路）
-    out, entries, ncue = sx.extract(path)
+    out, entries, ncue = sx.extract(path, args.target_language)
+    if not ncue:
+        raise SystemExit("没有可用字幕 / No usable subtitles. " + last_error)
     base = sx.base_name(path)
     dst = os.path.join(mt_config.base_dir(), f"{base}_extracted.json")
     side = os.path.join(mt_config.base_dir(), f"{base}_subs.json")
-    json.dump(out, open(dst, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    json.dump({"files": entries}, open(side, "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
+    mt_config.dump_json_atomic(dst, out, indent=1)
+    mt_config.dump_json_atomic(side, {"src": os.path.abspath(path), "files": entries}, indent=1)
     chars = sum(len(k) for k in out)
     print(f"听译 {nasr} 个文件；共 {len(entries)} 个字幕源，唯一台词 {len(out)} 条"
           f"（{chars} 字符，{ncue} 处引用）")

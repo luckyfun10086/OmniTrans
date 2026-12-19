@@ -91,8 +91,10 @@ try:
     sys.argv = ["subtitle_apply.py", anime, trfile]
     sa.main()
 
-    o1 = os.path.join(anime, "ep01.zh.srt")
-    assert os.path.exists(o1), "ep01.zh.srt 未生成"
+    with open(os.path.join(anime, "ep01.zh.srt"), "rb") as previous:
+        assert previous.read() == b"1\r\nx --> y\r\nold\r\n", "已有字幕被改写"
+    o1 = os.path.join(anime, "ep01.2.zh.srt")
+    assert os.path.exists(o1), "同名冲突时未另存字幕"
     t1 = open(o1, encoding="utf-8", newline="").read()
     assert t1.startswith("1\r\n00:00:01,000 --> 00:00:03,000\r\n"), t1[:80]
     assert "译[Hello there.\r\nGeneral Kenobi!]" in t1          # 多行译文 + CRLF 保留
