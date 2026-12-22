@@ -14,7 +14,7 @@ from tkinter import messagebox
 import urllib.request
 import webbrowser
 
-VERSION = "4.0.0"
+VERSION = "4.0.1"
 REPO = "luckyfun10086/OmniTrans"
 RELEASES = f"https://github.com/{REPO}/releases"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"

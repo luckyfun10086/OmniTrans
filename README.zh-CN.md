@@ -20,7 +20,7 @@ Ruby Marshal 编解码器通过字节级规范字节串、300 轮 fuzz 与 `ruby
 
 ## 下载
 
-推荐从 [GitHub Releases](https://github.com/luckyfun10086/OmniTrans/releases) 下载 Windows x64 安装版（文件名以 `Setup.exe` 结尾）。安装向导可为当前用户创建桌面快捷方式。升级前退出旧版本，选择原目录。也可以下载 `Portable.zip`，全部解压到独立的可写文件夹后运行。
+推荐从 [GitHub Releases](https://github.com/luckyfun10086/OmniTrans/releases) 下载 Windows x64 安装版（文件名以 `Setup.exe` 结尾）。安装向导可为当前用户创建桌面快捷方式。升级或卸载前请保存工作并退出所有窗口。如仍有听译任务运行，请等待结束后重试。升级时选择原目录。也可以下载 `Portable.zip`，全部解压到独立的可写文件夹后运行。
 
 4.0 使用未签名的 Windows 构建。请通过正式发布页获取安装包，使用 `Get-FileHash` 对照同一版本的 `SHA256SUMS.txt`。右上角的“检查更新”读取 GitHub 最新公开版本，下载前会询问，校验通过后可启动安装向导。
 
@@ -96,7 +96,7 @@ Windows 发布版通过 Ctrl+1 到 Ctrl+9 切换页面。Ctrl+O 选择文件，C
 5. **设置**。配置翻译服务和背景图。使用在线服务会把待翻译文本发给该服务。
 6. **图书馆**。查看已翻译作品、导入状态和结果目录。
 7. **译文微调**。按原文或译文搜索，双击修改 JSON 词条。单句字幕的个别改动请在字幕精修中完成。
-8. **组件管理**。检测 Python、faster-whisper、RapidOCR、Pillow、UnityPy 和日文 Manga OCR。可按需安装，首次运行模型可能需要额外下载。缺少 Python 时，程序经确认后尝试通过 WinGet 安装。打包版的扩展组件使用本机独立 Python 环境。
+8. **组件管理**。显示内置听译引擎，检测 Python、RapidOCR、Pillow、UnityPy 和日文 Manga OCR。可按需安装，首次运行模型可能需要额外下载。缺少 Python 时，程序经确认后尝试通过 WinGet 安装。打包版的扩展组件使用本机独立 Python 环境。
 9. **任务管理**。支持批量选取或拖放多文件。暂停在当前批次或引擎步骤结束时生效。重启后点“开始队列”继续。失败项可重试，双击查看输出或错误。队列默认生成译文 JSON，可选自动导出字幕和漫画。游戏回写保留人工确认。
 
 配置、个人词表、项目清单、`mt_work/` 和 `mt_tasks.json` 保存在应用目录。请备份自己的文件后再迁移。旧版未分语言的翻译断点不会自动迁移。
@@ -311,8 +311,8 @@ python engines/subtitle_apply.py <目录> <名>_extracted_translated.json   # ep
 （CPU int8，音频绝不上传）生成同名 `.srt`，再走上面的字幕链路；已有同名
 `.srt` 的媒体直接复用。听译进度实时流进 GUI 日志区。
 
-- 打包版通过 PATH 中的 Python 3.10+ 运行听译和漫画 OCR。GUI 可在首次使用时安装 `faster-whisper`（约 150MB）。
-- 模型：首次听译自动下载并缓存（默认 `small` ≈ 244MB）；`.env` 里 `MT_ASR_MODEL`
+- 从 4.0.1 起，Windows 安装版和便携版均内置 `faster-whisper`，单文件和队列听译都无需另装 Python 或手动安装依赖。漫画 OCR 仍通过独立 Python 运行。
+- 模型：首次听译自动下载并缓存（默认 `small` ≈ 486MB）；`.env` 里 `MT_ASR_MODEL`
   可换 tiny～large-v3；HuggingFace 下载慢可设环境变量 `HF_ENDPOINT=https://hf-mirror.com`
 - 在音视频听译页可选择「听译语言」。选择「日本語」时会保留稍长的语音边缘，帮助识别停顿附近的轻读音节。命令行可用 `python engines/media_extract.py "视频.mp4" --source-language ja`，省略语言选项时读取 `.env` 的 `MT_SL`（默认自动识别）。
 - 要重新听译时，把媒体复制到没有同名 `.srt` 的目录再提取。桌面端输出独立字幕文件。

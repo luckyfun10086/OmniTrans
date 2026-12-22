@@ -391,6 +391,27 @@ class WorkspaceTest(unittest.TestCase):
             install.assert_called_once()
 
 
+    def test_packaged_speech_runs_without_external_python(self):
+        app = self.app
+        path = self.storage / "試験.mp4"
+        path.touch()
+        with patch.object(sys, "frozen", True, create=True), \
+                patch.object(mt_config, "check_fasterwhisper", return_value=True), \
+                patch.object(app.components, "start") as install, \
+                patch.object(app, "_run_external_engine", side_effect=AssertionError), \
+                patch.object(app, "_run_speech_worker") as worker:
+            self.assertTrue(app._check_and_install_fw())
+            app._execute_engine("engines/media_extract.py", "unused", [str(path)],
+                                mt_gui._StreamCap(app.q))
+            worker.assert_called_once()
+            self.assertEqual(worker.call_args.args[0], [str(path)])
+            install.assert_not_called()
+        with patch.object(sys, "frozen", True, create=True), \
+                patch.object(mt_config, "check_fasterwhisper", return_value=True), \
+                patch.object(app.components, "_work") as work:
+            self.assertFalse(app.components.start(["speech"]))
+            work.assert_not_called()
+
     def test_optional_worker_uses_app_data_directory_and_streams_unicode(self):
         bundled = self.storage / "bundle"
         engines = bundled / "engines"

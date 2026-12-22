@@ -5,6 +5,7 @@
 [Setup]
 AppId={{93621BA1-7D07-47DD-A745-6EE4E6BC6586}
 AppName=OmniTrans
+AppMutex=Local\OmniTrans.Running.93621BA1-7D07-47DD-A745-6EE4E6BC6586
 AppVersion={#Version}
 AppPublisher=OmniTrans
 AppPublisherURL=https://github.com/luckyfun10086/OmniTrans
@@ -46,6 +47,8 @@ zh.DialogFontSize=9
 zh.SetupAppTitle=安装
 zh.SetupWindowTitle=安装 %1
 zh.UninstallAppTitle=卸载
+zh.SetupAppRunningError=%1 正在运行。%n%n请保存工作并退出所有 %1 窗口，然后点击“确定”继续安装，或点击“取消”退出。
+zh.UninstallAppRunningError=%1 正在运行。%n%n请保存工作并退出所有 %1 窗口，然后点击“确定”继续卸载，或点击“取消”退出。
 zh.UninstallAppFullTitle=卸载 %1
 zh.ExitSetupTitle=退出安装
 zh.ExitSetupMessage=安装尚未完成。确定要退出吗？

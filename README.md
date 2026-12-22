@@ -27,7 +27,7 @@ bidirectional cross-validation with the `rubymarshal` library. The Windows relea
 
 ## Download
 
-Get **Windows x64 Setup** from [Releases](https://github.com/luckyfun10086/OmniTrans/releases) for a per-user installation with an optional desktop shortcut. Close the old app before upgrading in place. Alternatively, extract the entire portable ZIP into a writable folder. The release is unsigned. Compare the download with `SHA256SUMS.txt`. **Check for updates** checks GitHub, asks before downloading and verifies the installer before offering to run it.
+Get **Windows x64 Setup** from [Releases](https://github.com/luckyfun10086/OmniTrans/releases) for a per-user installation with an optional desktop shortcut. Before upgrading or uninstalling, save your work and close all OmniTrans windows. If speech recognition is still finishing, wait for it to exit and retry. Alternatively, extract the entire portable ZIP into a writable folder. The release is unsigned. Compare the download with `SHA256SUMS.txt`. **Check for updates** checks GitHub, asks before downloading and verifies the installer before offering to run it.
 
 ## Desktop workbench
 
@@ -40,7 +40,7 @@ The Windows build has nine sections. Press Ctrl+1 through Ctrl+9 to switch betwe
 5. **Settings** configures the translation service and appearance. Online translation sends text to the chosen provider.
 6. **Library** tracks completed translations.
 7. **Review** edits JSON translation entries.
-8. **Components** checks the actual Python runtime and installs missing speech, OCR, imaging and Unity dependencies on request. WinGet can install Python when needed. Models download on first use.
+8. **Components** shows the bundled speech engine and checks the separate runtime for optional OCR, imaging and Unity dependencies. WinGet can install Python when needed. Models download on first use.
 9. **Tasks** accepts multiple files. Pause at a batch or engine boundary, resume after restart and retry failed items. Double-click a record for results or errors. Queue export is optional for subtitles and comics. Patching games still requires confirmation.
 
 Back up your local configuration, dictionaries, manifests, `mt_tasks.json` and `mt_work/` before moving the application. Caches are specific to a project and language pair.
@@ -347,10 +347,9 @@ Each file is transcribed **locally** with [faster-whisper](https://github.com/SY
 then flows through the subtitle pipeline above. Files that already have a
 same-name `.srt` are reused as-is. Progress streams live into the GUI log.
 
-- The packaged app runs transcription and comic OCR with Python 3.10+ on PATH.
-  The GUI offers to install `faster-whisper` (~150 MB) on first use.
+- Both Windows builds include `faster-whisper` for single files and queued jobs. Transcription requires no system Python or manual package installation. Comic OCR still uses a separate Python runtime.
 - Model: downloaded automatically on first transcription and cached
-  (`small` ≈ 244 MB by default); pick `tiny`…`large-v3` via `MT_ASR_MODEL` in
+  (`small` ≈ 486 MB by default); pick `tiny`…`large-v3` via `MT_ASR_MODEL` in
   `.env`. Slow HuggingFace downloads? Set `HF_ENDPOINT=https://hf-mirror.com`
 - Choose the speech language on the Video & Audio page. Selecting Japanese keeps slightly more audio around short pauses. For CLI use, run `python engines/media_extract.py "video.mp4" --source-language ja`. Without the flag, the CLI reads `MT_SL` from `.env` and defaults to automatic detection.
 - To transcribe again, copy the media to a folder without a matching `.srt` and extract it there. The desktop app outputs separate subtitles.

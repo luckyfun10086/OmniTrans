@@ -6,7 +6,7 @@ r"""
 拖入视频目录 → 逐个听译生成同名 .srt（UTF-8）→ 与已有字幕一起走字幕引擎全链路。
 已有同名 .srt 的媒体自动复用，绝不重复听译。
 
-- 模型本地运行（CPU int8），不上传任何音频；首跑自动下载（small ≈ 244MB）
+- 模型本地运行（CPU int8），不上传任何音频；首跑自动下载（small ≈ 486MB）
 - .env 可调：MT_ASR_MODEL=tiny|base|small|medium|large-v3（默认 small）
 - 国内下载慢可设系统环境变量 HF_ENDPOINT=https://hf-mirror.com
 - --source-language 可指定听译语言。省略时读取 .env 的 MT_SL，auto 表示逐文件检测
@@ -15,7 +15,7 @@ r"""
 用法：
     python media_extract.py <目录或单个媒体文件> [--source-language ja]
 依赖：
-    pip install faster-whisper        （GUI 拖入时会弹窗自动安装）
+    Windows 发行版内置运行库。源码版可在组件管理中安装 faster-whisper。
 """
 import os, sys
 _ENG = os.path.dirname(os.path.abspath(__file__))
@@ -31,13 +31,39 @@ MEDIA_EXTS = VIDEO_EXTS + AUDIO_EXTS
 
 _MODEL = None    # 进程内缓存：多个文件不重复加载模型
 
+def _prepare_windows_cache(size):
+    """Finish the Hub's per-repository probe before concurrent file downloads."""
+    if os.name != "nt" or os.path.isdir(size):
+        return
+    import warnings
+    from faster_whisper import utils
+    from huggingface_hub import constants
+    from huggingface_hub.file_download import are_symlinks_supported, repo_folder_name
+
+    # Hub 0.36 sets a temporary True during its first link test. Another
+    # download thread can see that value and hit WinError 1314 on Windows.
+    repo = getattr(utils, "_MODELS", {}).get(size, size if "/" in size else None)
+    if repo:
+        folder = repo_folder_name(repo_id=repo, repo_type="model")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message=r".*cache-system uses symlinks.*")
+            are_symlinks_supported(os.path.join(constants.HF_HUB_CACHE, folder))
+
+
 def get_model():
     global _MODEL
     if _MODEL is None:
         from faster_whisper import WhisperModel
         size = mt_config.load_env().get("MT_ASR_MODEL", "").strip() or "small"
         print(f"加载听译模型 {size}（首次运行会自动下载）…")
-        _MODEL = WhisperModel(size, device="cpu", compute_type="int8")
+        try:
+            _prepare_windows_cache(size)
+            _MODEL = WhisperModel(size, device="cpu", compute_type="int8")
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise RuntimeError(
+                f"无法加载听译模型 {size}，请检查网络、模型路径和磁盘空间后重试。"
+                f" / Cannot load speech model. Check network, model path and disk space. {exc}"
+            ) from exc
     return _MODEL
 
 def fmt_ts(sec):
@@ -121,9 +147,12 @@ def main():
             n, lang = transcribe_to_srt(f, srt, source_language=args.source_language)
             nasr += 1
             print(f"  + {os.path.basename(f)} → {os.path.basename(srt)}（{n} 条，{lang}）")
-        except ImportError:
-            raise SystemExit("缺少 faster-whisper：请 pip install faster-whisper"
-                             "（GUI 拖入音视频时会弹窗自动安装）")
+        except ImportError as exc:
+            if getattr(sys, "frozen", False):
+                raise SystemExit(f"内置听译组件加载失败，请重新安装 OmniTrans。"
+                                 f" / Reinstall OmniTrans to repair speech recognition. {exc}")
+            raise SystemExit(f"请在“组件管理”中安装或修复听译组件。"
+                             f" / Repair speech recognition in Components. {exc}")
         except Exception as e:
             last_error = f"{os.path.basename(f)}: {e}"
             print(f"  ! 听译失败，跳过 {last_error}")

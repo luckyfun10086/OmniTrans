@@ -35,8 +35,15 @@ def verify(exe, files):
     if "catalog" in modules or "interest" in modules:
         raise RuntimeError("Unexpected discovery module in portable build")
     if not {"mt_config", "tkinterdnd2", "argparse", "av", "component_center", "subtitle_studio",
-            "comic_studio", "task_center", "app_updates", "engines.comic_lib"} <= modules.keys():
+            "comic_studio", "task_center", "app_updates", "engines.comic_lib",
+            "faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "numpy",
+            "huggingface_hub._snapshot_download"} <= modules.keys():
         raise RuntimeError("Missing GUI or subtitle dependency")
+    assets = {Path(path).as_posix() for path in archive.toc}
+    for required in ("ctranslate2/ctranslate2.dll", "onnxruntime/capi/onnxruntime_providers_shared.dll",
+                     "faster_whisper/assets/silero_vad_v6.onnx"):
+        if required not in assets:
+            raise RuntimeError(f"Missing speech runtime file: {required}")
     for path in archive.toc:
         if Path(path).name.lower() in {".env", "names.txt"} or path.lower().endswith(
                 (".json", ".srt", ".vtt", ".ssa", ".ass", ".bak")):
@@ -71,8 +78,17 @@ def main():
                    "--collect-all", "av", "--exclude-module", "catalog", "--exclude-module", "interest",
                    "--exclude-module", "rapidocr_onnxruntime", "--exclude-module", "manga_ocr",
                    "--exclude-module", "torch", "--exclude-module", "transformers",
-                   "--exclude-module", "cv2", "--exclude-module", "faster_whisper",
-                   "--exclude-module", "numpy", "--exclude-module", "scipy",
+                   "--exclude-module", "cv2", "--exclude-module", "scipy",
+                   "--exclude-module", "pandas", "--exclude-module", "tensorflow",
+                   "--exclude-module", "polars", "--exclude-module", "_polars_runtime_32",
+                   "--exclude-module", "sqlalchemy", "--exclude-module", "sympy",
+                   "--exclude-module", "sklearn", "--exclude-module", "onnx",
+                   "--hidden-import", "faster_whisper", "--collect-data", "faster_whisper",
+                   "--collect-binaries", "ctranslate2", "--collect-binaries", "onnxruntime",
+                   "--hidden-import", "huggingface_hub._snapshot_download",
+                   "--copy-metadata", "faster-whisper", "--copy-metadata", "huggingface-hub",
+                   "--copy-metadata", "ctranslate2", "--copy-metadata", "onnxruntime",
+                   "--copy-metadata", "numpy", "--copy-metadata", "tokenizers",
                    "--exclude-module", "IPython", "--exclude-module", "matplotlib",
                    "--exclude-module", "pytest", "--exclude-module", "jsonschema",
                    "--hidden-import", "argparse", "--version-file", str(version),

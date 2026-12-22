@@ -162,6 +162,14 @@ try:
             else:
                 raise AssertionError("Empty ASR must be retryable")
             assert not os.path.exists(os.path.splitext(broken)[0]+".srt")
+    with patch.object(sys, "frozen", True, create=True), patch.object(
+            FakeModel, "transcribe", side_effect=ImportError("fixture DLL failed")):
+        try:
+            mx.main()
+        except SystemExit as exc:
+            assert "pip install" not in str(exc) and "fixture DLL failed" in str(exc), str(exc)
+        else:
+            raise AssertionError("A broken native library should be reported")
     mx.main()
     assert os.path.getsize(os.path.splitext(broken)[0]+".srt") > 0
 finally:

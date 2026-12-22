@@ -71,14 +71,23 @@ def runtime():
     return mt_config._external_python()[0]
 
 
+def bundled_speech():
+    return bool(getattr(sys, "frozen", False))
+
+
 def probe(python, keys=None):
-    if not python:
-        return {"python": ""}
     modules = {key: PACKAGES[key][:2] for key in (PACKAGES if keys is None else keys)}
+    status = {"python": ""}
+    if bundled_speech() and "speech" in modules:
+        modules.pop("speech")
+        status["speech"] = "bundled" if mt_config.check_fasterwhisper() else "!Bundled runtime missing"
+    if not python or not modules:
+        return status
     result = run([python, "-I", "-X", "utf8", "-c", PROBE, json.dumps(modules)], timeout=120)
     for line in reversed(result.splitlines()):
         if line.startswith("OMNITRANS_PROBE "):
-            return json.loads(line.split(" ", 1)[1])
+            status.update(json.loads(line.split(" ", 1)[1]))
+            return status
     raise RuntimeError("组件检测无响应 / No component status")
 
 
@@ -116,6 +125,10 @@ def install(keys, report):
     keys = list(dict.fromkeys(keys))
     if not keys or not set(keys) <= PACKAGES.keys():
         raise ValueError("Unknown component")
+    if bundled_speech() and "speech" in keys:
+        keys.remove("speech")
+        if not keys:
+            return None, probe(None, ["speech"])
     python = ensure_runtime(report)
     status = probe(python, keys)
     missing = [key for key in keys if not ready(status.get(key))]
@@ -168,6 +181,8 @@ class Center:
             value = self.status.get(key)
             label = t("unchecked") if value is None else (
                 "✓ " + value if ready(value) else t("broken") if value else t("dep_missing"))
+            if key == "speech" and bundled_speech():
+                label = t("speech_builtin").split(" · ")[0] if mt_config.check_fasterwhisper() else t("broken")
             row = (zh if self.app.lang == "zh" else en, pkg, label)
             if self.tree.exists(key):
                 self.tree.item(key, values=row)
@@ -192,6 +207,12 @@ class Center:
         if self.running or self.app.task:
             messagebox.showwarning("OmniTrans", self.app.T("busy"))
             return
+        if bundled_speech() and "speech" in keys:
+            keys = [key for key in keys if key != "speech"]
+            if not keys:
+                message = "speech_builtin" if mt_config.check_fasterwhisper() else "speech_repair"
+                self.note.set(self.app.T(message))
+                return False
         if messagebox.askyesno(self.app.T("tab_components"), self.app.T("component_confirm").format(
                 ", ".join(PACKAGES[key][0] for key in keys)), parent=self.app.root):
             self.app.nb.select(self.app._page_index("tab_components"))

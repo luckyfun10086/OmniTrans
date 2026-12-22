@@ -9,6 +9,25 @@ import component_center as cc
 
 
 class ComponentsTest(TestCase):
+    def test_packaged_speech_needs_neither_pip_nor_python(self):
+        with patch.object(sys, "frozen", True, create=True), \
+                patch.object(cc.mt_config, "_external_python", side_effect=AssertionError), \
+                patch.object(cc, "ensure_runtime", side_effect=AssertionError), \
+                patch.object(cc, "run", side_effect=AssertionError), \
+                patch("importlib.util.find_spec", return_value=object()) as find:
+            self.assertEqual(cc.probe(None)["speech"], "bundled")
+            find.assert_called_with("faster_whisper")
+            self.assertEqual(cc.install(["speech"], Mock())[1]["speech"], "bundled")
+
+    def test_common_install_omits_bundled_engine(self):
+        with patch.object(sys, "frozen", True, create=True), \
+                patch.object(cc, "ensure_runtime", return_value="py"), \
+                patch.object(cc, "probe", side_effect=[{"image": ""}, {"image": "10"}]), \
+                patch.object(cc, "run") as run:
+            cc.install(["speech", "image"], Mock())
+            self.assertIn("Pillow", run.call_args.args[0])
+            self.assertNotIn("faster-whisper", run.call_args.args[0])
+
     def test_actual_probe(self):
         result = cc.probe(sys.executable, ["image"])
         self.assertEqual(result["python"], sys.version.split()[0])

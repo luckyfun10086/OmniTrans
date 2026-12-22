@@ -1,6 +1,7 @@
 # Install only on a test account with no existing OmniTrans installation or links.
 param([Parameter(Mandatory=$true)][string]$Setup,
-      [Parameter(Mandatory=$true)][string]$Portable)
+      [Parameter(Mandatory=$true)][string]$Portable,
+      [string]$Previous)
 $ErrorActionPreference = 'Stop'
 $setupPath = (Resolve-Path -LiteralPath $Setup).ProviderPath
 $zipPath = (Resolve-Path -LiteralPath $Portable).ProviderPath
@@ -29,7 +30,18 @@ function Invoke-OmniTransSetupTest([string]$Program,[string[]]$Arguments) {
 $common = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-')
 $options = $common + @('/LANG=zh','/TASKS=desktopicon',('/DIR="{0}"' -f $dest))
 try {
+    if ($Previous) {
+        $previousPath = (Resolve-Path -LiteralPath $Previous).ProviderPath
+        if ([version](Get-Item -LiteralPath $previousPath).VersionInfo.FileVersion -ge
+            [version](Get-Item -LiteralPath $setupPath).VersionInfo.FileVersion) { throw 'Old installer required' }
+        Invoke-OmniTransSetupTest $previousPath $options
+        [IO.File]::WriteAllText($userData,"MT_LANG=zh")
+    }
     Invoke-OmniTransSetupTest $setupPath $options
+    if ($Previous) {
+        if ([IO.File]::ReadAllText($userData) -ne "MT_LANG=zh") { throw 'Upgrade lost settings' }
+        Write-Output 'Upgrade from previous version preserves configuration PASS'
+    }
     if ((Get-FileHash -LiteralPath $exe).Hash -ne $hash) {throw 'Wrong payload'}
     $shell = New-Object -ComObject WScript.Shell
     foreach ($link in @($desktop,$startMenu)) {
@@ -40,6 +52,10 @@ try {
         throw 'Version mismatch'
     }
     Write-Output 'Install, registered version, desktop and Start menu targets PASS'
+    $hidden = Join-Path $PSScriptRoot '_hidden.py'
+    $runningTest = Join-Path $PSScriptRoot 'verify_running.py'
+    python -B -X utf8 $hidden python -B -X utf8 $runningTest $exe $setupPath
+    if ($LASTEXITCODE -ne 0) { throw 'Running application check failed' }
     [IO.File]::WriteAllText($userData,"MT_LANG=en")
     Invoke-OmniTransSetupTest $setupPath $options
     if ([IO.File]::ReadAllText($userData) -ne "MT_LANG=en") { throw 'Config changed' }

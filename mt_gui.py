@@ -478,6 +478,8 @@ for _key, (_zh, _en) in {
     "use_case": ("用途", "Feature"), "package": ("组件", "Package"), "state": ("状态", "Status"),
     "unchecked": ("待检测", "Not checked"), "broken": ("加载失败", "Import failed"),
     "runtime_auto": ("缺失时可通过 WinGet 自动安装", "Install with WinGet if missing"),
+    "speech_builtin": ("已内置 · 首次听译会下载模型", "Built in · model downloads on first use"),
+    "speech_repair": ("内置听译组件不可用，请重新安装 OmniTrans。", "Bundled speech recognition is unavailable. Reinstall OmniTrans."),
     "component_tip": ("首次听译或日漫识别会下载模型。可按 Ctrl 多选组件。", "Models download on first use. Ctrl-click to select multiple tools."),
     "select_component": ("请先选择要安装的组件。", "Select components first."),
     "component_confirm": ("安装缺少的组件？\n{}\n\n将联网下载，可能需要数 GB。缺少 Python 时将通过 WinGet 为当前用户安装 Python 3.11。",
@@ -1003,7 +1005,7 @@ DARK = {
 
 API_TYPES = [("MT · GET", "get"), ("AI · OpenAI", "openai")]
 EXTERNAL_ENGINES = {
-    "engines/media_extract.py", "engines/comic_extract.py", "engines/comic_apply.py",
+    "engines/comic_extract.py", "engines/comic_apply.py",
     "engines/unity_extract.py", "engines/unity_apply.py",
 }
 REVIEW_LIMIT = 2000
@@ -2006,8 +2008,9 @@ class App:
         def mark(ok):
             return f"✓ {self.T('dep_ok')}" if ok else self.T("dep_missing")
 
-        self.media_dep_var.set(self.T("media_deps").format(
-            f"faster-whisper {mark(mt_config.check_fasterwhisper())}"))
+        ok = mt_config.check_fasterwhisper()
+        status = self.T("speech_builtin") if ok and getattr(sys, "frozen", False) else mark(ok)
+        self.media_dep_var.set(self.T("media_deps").format(f"faster-whisper {status}"))
         comic_dependencies = (
             ("RapidOCR", mt_config.check_rapidocr()),
             ("Manga OCR", mt_config.check_mangaocr()),
@@ -3021,7 +3024,12 @@ class App:
         return mt_config.check_unitypy() or self._needs_components(["unity"])
 
     def _check_and_install_fw(self):
-        return mt_config.check_fasterwhisper() or self._needs_components(["speech"])
+        if mt_config.check_fasterwhisper():
+            return True
+        if getattr(sys, "frozen", False):
+            messagebox.showerror("OmniTrans", self.T("speech_repair"), parent=self.root)
+            return False
+        return self._needs_components(["speech"])
 
     def _check_and_install_comic(self):
         missing = []
@@ -3055,7 +3063,10 @@ class App:
         old_argv, old_stdout = sys.argv, sys.stdout
         error = None
         try:
-            if getattr(sys, "frozen", False) and script in EXTERNAL_ENGINES:
+            if getattr(sys, "frozen", False) and script == "engines/media_extract.py":
+                # Use the same bundled runtime for single files and queued projects.
+                self._run_speech_worker(args, cap)
+            elif getattr(sys, "frozen", False) and script in EXTERNAL_ENGINES:
                 self._run_external_engine(script_path, args, cap)
             else:
                 spec = importlib.util.spec_from_file_location(os.path.basename(script), script_path)
@@ -3100,6 +3111,21 @@ class App:
         self.detail_var.set("")
         self._set_stage(stage)
         self._start_worker(task, worker)
+
+    @staticmethod
+    def _run_speech_worker(args, cap):
+        import subprocess
+
+        with subprocess.Popen([sys.executable, "--speech-worker", *args],
+                              cwd=mt_config.base_dir(), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              encoding="utf-8", errors="replace",
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+            for line in process.stdout:
+                cap.write(line)
+            code = process.wait()
+        if code:
+            raise SystemExit(f"听译未完成 / Speech recognition failed ({code})")
 
     @staticmethod
     def _run_external_engine(script, args, cap):
@@ -3520,7 +3546,45 @@ class App:
             self.log(payload)
             messagebox.showerror(self.T("error"), payload[:1500])
 
+# Keep one handle per frozen process, including the speech worker, until Windows
+# releases it on exit. The installer checks this name before changing files.
+APP_MUTEX = r"Local\OmniTrans.Running.93621BA1-7D07-47DD-A745-6EE4E6BC6586"
+
+
+def _mark_running():
+    import ctypes
+    from ctypes import wintypes
+    create = ctypes.WinDLL("kernel32", use_last_error=True).CreateMutexW
+    create.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+    create.restype = wintypes.HANDLE
+    if not create(None, False, APP_MUTEX):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _speech_worker():
+    # Execute only the bundled extractor. The working directory is the current
+    # queue item's output folder. Configuration always stays next to the EXE.
+    import runpy
+    script = os.path.join(sys._MEIPASS, "engines", "media_extract.py")
+    sys.argv = [script, *sys.argv[2:]]
+    mt_config.engine_context.set((os.getcwd(), mt_config.env_path()))
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    try:
+        runpy.run_path(script, run_name="__main__")
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and exc.code in (0, None):
+            return
+        print(str(exc), flush=True)
+        raise SystemExit(1) from None
+
+
 def main():
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            _mark_running()
+        if sys.argv[1:2] == ["--speech-worker"]:
+            return _speech_worker()
     root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
     App(root)
     root.mainloop()

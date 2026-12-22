@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = """components updates export_isolation marker_spacing subtitle media comic
@@ -74,6 +75,16 @@ def main():
                 failures.append(suite)
                 print(log[-2500:])
             print(suite, "PASS" if ok else "FAIL", flush=True)
+        # Windows can hold the final subprocess's working directory open for
+        # a moment. Wait for its release before TemporaryDirectory cleans up.
+        for attempt in range(51):
+            try:
+                shutil.rmtree(folder)
+                break
+            except PermissionError as exc:
+                if exc.winerror != 32 or attempt == 50:
+                    raise
+                time.sleep(.1)
     print(f"{len(CORE)+len(GUI)} suites, failures: {failures}")
     return int(bool(failures))
 

@@ -663,7 +663,7 @@ def install_unitypy():
 
 
 def check_fasterwhisper():
-    return _dependency_available("faster_whisper")
+    return _dependency_available("faster_whisper", engine=False)
 
 
 def install_fasterwhisper():

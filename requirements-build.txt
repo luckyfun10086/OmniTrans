@@ -3,3 +3,9 @@ PyInstaller==6.20.0
 tkinterdnd2==0.6.3
 Pillow==12.2.0
 av==17.0.1
+faster-whisper==1.2.1
+ctranslate2==4.9.0
+onnxruntime==1.23.2
+huggingface-hub==0.36.2
+numpy==2.2.6
+tokenizers==0.22.2
