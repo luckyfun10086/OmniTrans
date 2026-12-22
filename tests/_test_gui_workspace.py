@@ -101,7 +101,7 @@ class WorkspaceTest(unittest.TestCase):
         pages = (
             ("drop", "pick_file_btn", "pick_folder_btn", "start_btn", "cancel_btn", "open_btn"),
             ("g_extract_btn", "g_translate_btn", "apply_btn", "mtool_btn", "engine_tree"),
-            ("media_extract_btn", "media_translate_btn", "media_apply_btn", "media_dep_lbl", "subtitle_edit_btn"),
+            ("media_extract_btn", "media_translate_btn", "media_apply_btn", "media_dep_lbl", "subtitle_edit_btn", "result_btn"),
             ("comic_extract_btn", "comic_translate_btn", "comic_apply_btn", "comic_dep_lbl", "comic_edit_btn"),
             ("it_shelf_btn", "it_scan_btn", "it_kind_cmb", "it_rules_btn", "it_cand_btn", "ck_it_adult",
              "it_tag_tree", "it_works_btn", "it_online_btn", "it_work_tree", "it_add_btn", "it_del_btn",
@@ -131,6 +131,10 @@ class WorkspaceTest(unittest.TestCase):
                             for attr in ("theme_btn", "lang_btn", "bar", "lbl_stage", "cancel_btn",
                                          "log_toggle_btn", "logbox", *controls):
                                 self.assert_control_visible(getattr(app, attr))
+                            if page in (app._page_index("tab_media"), app._page_index("tab_tasks")):
+                                owner = app if page == app._page_index("tab_media") else app.tasks
+                                for button in owner.video_buttons:
+                                    self.assert_control_visible(button)
                             if page == app._page_index("tab_cfg"):
                                 settings = self.root.nametowidget(app.nb.select())
                                 for key in ("bg_pick", "bg_clear"):
@@ -317,6 +321,7 @@ class WorkspaceTest(unittest.TestCase):
         app.on_drop(str(subtitle))
         self.root.update()
         self.assertEqual(app.game_engine, "subtitle")
+        self.assertTrue(app.video_buttons[2].instate(["selected", "disabled"]))
         self.assertEqual(app.nb.index(app.nb.select()), 2)
         self.assertTrue(app.media_extract_btn.instate(["!disabled"]))
         self.assertTrue(app.apply_btn.instate(["disabled"]))
@@ -339,6 +344,45 @@ class WorkspaceTest(unittest.TestCase):
         dependency.assert_not_called()
         self.assertEqual(launch.call_args.args[:3], ("engines/subtitle_extract.py",
                          [str(subtitle), "--target-language", "zh-CN"], "extract"))
+
+    def test_three_video_exports_show_actual_output_and_keep_translation(self):
+        from _test_video_export import sample, digest
+        bundle = str(Path(mt_gui.__file__).resolve().parent)
+        for attr, value in (("frozen", True), ("_MEIPASS", bundle)):
+            flag = patch.object(sys, attr, value, create=True)
+            flag.start()
+            self.addCleanup(flag.stop)
+        movie = self.storage / "episode.mp4"
+        sample(movie)
+        before = digest(movie)
+        movie.with_suffix(".srt").write_text("1\n00:00:00,240 --> 00:00:01,640\nこんにちは。\n", encoding="utf-8")
+        app = self.app
+        app.on_drop(str(movie))
+        app.media_extract_btn.invoke()
+        self.wait_for(lambda: app.task is None)
+        with patch.object(mt_gui.Pipe, "mt_batch", return_value=["你好。"]):
+            app.media_translate_btn.invoke()
+            self.wait_for(lambda: app.task is None)
+        tr = app.out_file
+        self.assertTrue(tr, self.dialogs["showerror"].call_args)
+        self.assertEqual(app.video_mode.get(), "hard")
+        self.assertTrue(app.video_buttons[0].instate(["selected", "!disabled"]))
+        self.dialogs["askyesno"].return_value = True
+        movie.with_suffix(".srt").unlink()
+        for mode, suffix in (("hard", ".zh.hard.mp4"), ("soft", ".zh.soft.mkv"), ("external", ".zh.srt")):
+            app.video_buttons[("hard", "soft", "external").index(mode)].invoke()
+            app.media_apply_btn.invoke()
+            self.wait_for(lambda: app.task is None)
+            self.dialogs["showerror"].assert_not_called()
+            path = movie.with_suffix(suffix)
+            self.assertEqual(app.media_output, str(path))
+            self.assertEqual(self.dialogs["showinfo"].call_args.args[1], str(path))
+            self.assertTrue(path.is_file())
+            self.assertEqual(app.out_file, tr)
+            with patch("os.startfile", create=True) as show:
+                app.result_btn.invoke()
+                show.assert_called_once_with(str(self.storage))
+        self.assertEqual(digest(movie), before)
 
     def test_single_srt_translation_and_language_switch(self):
         # Match the frozen app: bundled scripts and writable user data live separately.

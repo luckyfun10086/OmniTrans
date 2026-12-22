@@ -24,10 +24,8 @@ sys.path.insert(0, _ENG)                     # 引擎同目录：subtitle_lib �
 import mt_config
 import subtitle_extract as sx
 
-VIDEO_EXTS = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".ts",
-              ".m2ts", ".webm", ".flv", ".m4v", ".3gp", ".ogv", ".rmvb", ".vob")
-AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aac", ".amr")
-MEDIA_EXTS = VIDEO_EXTS + AUDIO_EXTS
+VIDEO_EXTS, AUDIO_EXTS = mt_config.VIDEO_EXTS, mt_config.AUDIO_EXTS
+MEDIA_EXTS = mt_config._MEDIA_EXTS
 
 _MODEL = None    # 进程内缓存：多个文件不重复加载模型
 
@@ -115,7 +113,7 @@ def collect_media(path):
     for root, dirs, files in os.walk(path):
         dirs.sort()
         for f in sorted(files):
-            if f.lower().endswith(MEDIA_EXTS):
+            if f.lower().endswith(MEDIA_EXTS) and not mt_config.is_video_export(f):
                 out.append(os.path.join(root, f))
     return out
 

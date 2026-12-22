@@ -163,11 +163,10 @@ S = {
         "tab_media": "音视频听译",
         "media_intro": "选择音视频或字幕文件。本地 Whisper 可将语音转成字幕。",
         "media_input": "音视频与字幕",
-        "media_apply": "④ 导出字幕",
-        "media_applied": "字幕已导出",
-        "media_apply_confirm": "使用 {} 导出字幕？\n\n来源：{}\n\n译文字幕会生成在原字幕旁边。",
-        "media_formats": ("支持 25 种封装：MP4 / MKV / AVI / MOV / WebM / TS / MP3 / WAV / "
-                          "FLAC / OPUS 等；复用同名 SRT。也可直接载入 SRT / VTT / ASS / SSA。"),
+        "media_apply": "④ 导出",
+        "media_applied": "导出完成",
+        "media_apply_confirm": "按「{2}」另存？\n\n译文　{0}\n素材　{1}\n\n{3}\n原文件保留，重名自动编号。",
+        "media_formats": "视频默认另存硬字幕 MP4。音频和单独载入的字幕只导出外挂字幕。",
         "media_deps": "听译组件：{}",
         "dep_ok": "就绪",
         "dep_missing": "未安装",
@@ -368,11 +367,10 @@ S = {
         "tab_media": "Video & Audio",
         "media_intro": "Choose media or subtitles. Local Whisper can turn speech into subtitles.",
         "media_input": "Media and subtitles",
-        "media_apply": "④ Export subtitles",
-        "media_applied": "Subtitles exported",
-        "media_apply_confirm": "Export subtitles using {}?\n\nSource: {}\n\nThe output will be saved next to the source subtitles.",
-        "media_formats": ("25 containers supported: MP4 / MKV / AVI / MOV / WebM / TS / MP3 / WAV / "
-                          "FLAC / OPUS and more. Reuses same-name SRT. Also accepts SRT, VTT, ASS and SSA."),
+        "media_apply": "④ Export",
+        "media_applied": "Export complete",
+        "media_apply_confirm": "Export a new file using {2}?\n\nTranslation  {0}\nSource  {1}\n\n{3}\nOriginals and earlier exports are kept.",
+        "media_formats": "Video defaults to burned-in MP4. Audio and standalone subtitles export subtitle files only.",
         "media_deps": "ASR components: {}",
         "dep_ok": "ready",
         "dep_missing": "not installed",
@@ -461,7 +459,7 @@ for _key, (_zh, _en) in {
     "check_update": ("检查更新", "Check for updates"),
     "tab_tasks": ("任务管理", "Tasks"),
     "tasks_intro": ("批量提取与翻译，使用快速翻译页所选的语言。", "Queue files using the languages selected in Quick Translate."),
-    "queue_files": ("添加文件", "Add files"), "queue_export": ("同时导出字幕和漫画", "Export subtitles and comics"),
+    "queue_files": ("添加文件", "Add files"), "queue_export": ("自动导出音视频和漫画", "Auto-export media and comics"),
     "queue_start": ("开始队列", "Start"), "queue_pause": ("暂停", "Pause"),
     "queue_resume": ("继续", "Resume"), "queue_retry": ("重试失败任务", "Retry failed"),
     "queue_remove": ("移除记录", "Remove"), "queue_source": ("素材", "Source"),
@@ -478,6 +476,17 @@ for _key, (_zh, _en) in {
     "use_case": ("用途", "Feature"), "package": ("组件", "Package"), "state": ("状态", "Status"),
     "unchecked": ("待检测", "Not checked"), "broken": ("加载失败", "Import failed"),
     "runtime_auto": ("缺失时可通过 WinGet 自动安装", "Install with WinGet if missing"),
+    "video_mode": ("视频导出", "Video output"),
+    "video_hard": ("硬字幕 MP4", "Burned-in MP4"),
+    "video_soft": ("软字幕 MKV", "Soft subtitles MKV"),
+    "video_external": ("外挂字幕", "Subtitle file"),
+    "hint_hard": ("字幕直接显示在新视频里。重新编码需要时间和磁盘空间。",
+                  "Captions are always visible. Re-encoding takes time and disk space."),
+    "hint_soft": ("新视频含可开关的字幕轨道。请使用支持 MKV 字幕的播放器。",
+                  "Use a player that supports switchable MKV subtitle tracks."),
+    "hint_external": ("单独保存字幕文件，播放时请手动加载。", "Load the separate subtitle file in your player."),
+    "export_progress": ("正在导出  {}%", "Exporting  {}%"),
+    "open_result": ("打开结果目录", "Show in folder"),
     "speech_builtin": ("已内置 · 首次听译会下载模型", "Built in · model downloads on first use"),
     "speech_repair": ("内置听译组件不可用，请重新安装 OmniTrans。", "Bundled speech recognition is unavailable. Reinstall OmniTrans."),
     "component_tip": ("首次听译或日漫识别会下载模型。可按 Ctrl 多选组件。", "Models download on first use. Ctrl-click to select multiple tools."),
@@ -1068,6 +1077,7 @@ class App:
         self.task = None
         self.src_file = None
         self.out_file = None
+        self.media_output = None
         self.output_languages = None
         self.pending_languages = None
         self.game_path = None
@@ -1096,6 +1106,12 @@ class App:
         self.root.after(100, self._poll)
 
     def confirm_close(self, updating=False):
+        if self.task == "video":
+            if not updating and not self.cancel.is_set() and messagebox.askyesno(
+                    "OmniTrans", "退出前需要停止导出。现在取消导出？" if self.lang == "zh" else
+                    "Stop the export before closing?", parent=self.root):
+                self.cancel_now()
+            return False
         if self.task:
             if updating or not messagebox.askyesno(
                     "OmniTrans", "任务仍在运行，确定退出？" if self.lang == "zh" else
@@ -1160,6 +1176,8 @@ class App:
         st.configure("Hint.TLabel", foreground=pal["hint"])
         st.configure("Surface.TLabel", background=pal["surface"])
         st.configure("SurfaceHint.TLabel", background=pal["surface"], foreground=pal["hint"])
+        st.map("TRadiobutton", background=[("active", pal["bg"])],
+               foreground=[("disabled", pal["hint"]), ("active", pal["accent"])])
         st.configure("Surface.TCheckbutton", background=pal["surface"])
         st.map("Surface.TCheckbutton", background=[("active", pal["surface"])])
         st.configure("Drop.TFrame", background=pal["drop_bg"])
@@ -1914,6 +1932,20 @@ class App:
         except Exception as exc:
             messagebox.showerror(self.T("subtitle_studio"), str(exc), parent=self.root)
 
+    def _video_modes(self, page):
+        row = ttk.Frame(page)
+        row.pack(fill="x", pady=(0, 6))
+        self._label(row, "video_mode").pack(side="left", padx=(0, 12))
+        choice = tk.StringVar(master=row, value="hard")
+        buttons = []
+        for mode in ("hard", "soft", "external"):
+            key = "video_" + mode
+            button = ttk.Radiobutton(row, text=self.T(key), value=mode, variable=choice)
+            self.text_widgets.append((button, key))
+            button.pack(side="left", padx=(0, 10))
+            buttons.append(button)
+        return choice, buttons
+
     def _build_media(self, page):
         self._build_stream_page(page, "media")
 
@@ -1961,6 +1993,9 @@ class App:
         host.pack(fill="x")
         self._recognition_hosts[kind] = host          # 识别语言行按引擎挂到这里
 
+        if kind == "media":
+            self.video_mode, self.video_buttons = self._video_modes(page)
+            self.external_only = tk.StringVar(master=page, value="external")
         actions = ttk.Frame(page)
         actions.pack(fill="x", pady=(0, 5))
         extract = self._button(actions, "g_extract", self.game_extract,
@@ -1972,6 +2007,9 @@ class App:
         setattr(self, f"{kind}_extract_btn", extract)
         setattr(self, f"{kind}_translate_btn", translate)
         setattr(self, f"{kind}_apply_btn", apply_btn)
+        if kind == "media":
+            self.result_btn = self._button(actions, "open_result", self.open_out, state="disabled")
+            self.result_btn.pack(side="right")
 
         dep = ttk.Label(page, style="SurfaceHint.TLabel")
         dep.pack(anchor="w", pady=(0, 4))
@@ -2917,7 +2955,7 @@ class App:
                     self.game_engine = eng
                     self.game_extract_script = extract
                     self.apply_script = mt_config.engine_applier(eng)
-                    self.src_file = self.out_file = self.output_languages = None
+                    self.src_file = self.out_file = self.output_languages = self.media_output = None
                     self.source_var.set(self.T("source_empty"))
                     self.barvar.set(0)
                     self.detail_var.set("")
@@ -2967,13 +3005,19 @@ class App:
         ready_src = idle and self.src_file and self.game_path
         ready_input = idle and self.game_path and self.game_extract_script
         ready_apply = idle and self.game_path and self.apply_script
+        standalone = (media and self.game_path and os.path.isfile(self.game_path)
+                      and not self.game_path.lower().endswith(mt_config.VIDEO_EXTS))
+        for button in self.video_buttons:
+            button.configure(variable=self.external_only if standalone else self.video_mode,
+                             state="disabled" if standalone or not idle else "normal")
         states = (
             (self.start_btn, idle and self.src_file),
             (self.g_translate_btn, ready_src and game),
             (self.media_translate_btn, ready_src and media),
             (self.comic_translate_btn, ready_src and comic),
-            (self.cancel_btn, self.task in ("translate", "queue") and not self.cancel.is_set()),
-            (self.open_btn, idle and self.out_file),
+            (self.cancel_btn, self.task in ("translate", "queue", "video") and not self.cancel.is_set()),
+            (self.open_btn, idle and (self.media_output or self.out_file)),
+            (self.result_btn, idle and self.media_output),
             (self.g_extract_btn, ready_input and game),
             (self.media_extract_btn, ready_input and media),
             (self.comic_extract_btn, ready_input and comic),
@@ -3058,7 +3102,7 @@ class App:
                 return c
         return None
 
-    def _execute_engine(self, script, script_path, args, cap):
+    def _execute_engine(self, script, script_path, args, cap, gate=None):
         import importlib.util
         old_argv, old_stdout = sys.argv, sys.stdout
         error = None
@@ -3074,7 +3118,16 @@ class App:
                 sys.argv = [script, *args]
                 sys.stdout = cap
                 spec.loader.exec_module(mod)
-                mod.main()
+                if script == "engines/subtitle_apply.py":
+                    def checkpoint():
+                        if (gate or self.cancel).is_set():
+                            raise Cancel()
+                    cap.outputs = mod.main(checkpoint=checkpoint,
+                                           progress=lambda n: self.q.put(("export_progress", n)))
+                else:
+                    mod.main()
+        except Cancel:
+            raise
         except SystemExit as exc:
             if exc.code not in (None, 0):
                 error = "\n".join([*cap.tail(4), str(exc)])
@@ -3096,6 +3149,9 @@ class App:
             cap = _StreamCap(self.q)
             try:
                 self._execute_engine(script, script_path, args, cap)
+            except Cancel:
+                self.q.put(("cancelled", None))
+                return
             except RuntimeError as exc:
                 self.q.put(("error", str(exc)))
                 return
@@ -3106,7 +3162,9 @@ class App:
             except Exception:
                 self.q.put(("error", traceback.format_exc()[-1500:]))
 
-        stage = {"extract": "g_extracting", "apply": "applying", "export": "exporting"}[task]
+        stage = {"extract": "g_extracting", "apply": "applying", "export": "exporting", "video": "exporting"}[task]
+        if task == "video":
+            self.cancel.clear()
         self.barvar.set(0)
         self.detail_var.set("")
         self._set_stage(stage)
@@ -3220,7 +3278,7 @@ class App:
             self.on_drop(path)
 
     def set_file(self, path):
-        self.src_file, self.out_file = path, None
+        self.src_file, self.out_file, self.media_output = path, None, None
         self.output_languages = None
         self.source_var.set(path)
         self.detail_var.set("")
@@ -3283,10 +3341,11 @@ class App:
             cap = _StreamCap(self.q)
             token = mt_config.engine_context.set((str(folder), mt_config.env_path()))
             try:
-                self._execute_engine(script, script_path, args, cap)
+                self._execute_engine(script, script_path, args, cap, gate)
             finally:
                 mt_config.engine_context.reset(token)
             checkpoint()
+            return getattr(cap, "outputs", [])
 
         checkpoint()
         kind = None
@@ -3322,7 +3381,12 @@ class App:
             self.log(f"Skipped · {dropped + pipe.policy_skips}")
         if job["export"] and kind in ("subtitle", "media", "comic"):
             script = mt_config.ENGINES[kind]["applier"]
-            engine(script, [str(source), dst, "--target-language", tl])
+            args = [str(source), dst, "--target-language", tl]
+            if kind in ("subtitle", "media"):
+                args += ["--mode", job.get("video_mode", "external")]
+            outputs = engine(script, args)
+            if outputs:
+                return outputs[0]
         return dst
 
     def start(self):
@@ -3373,7 +3437,7 @@ class App:
             self.cancel.set()
             self._set_stage("log_cancel", tone="hint")
             self._update_actions()
-        elif self.task == "translate" and not self.cancel.is_set():
+        elif self.task in ("translate", "video") and not self.cancel.is_set():
             self.cancel.set()
             self._set_stage("log_cancel", tone="hint")
             self._update_actions()
@@ -3428,22 +3492,36 @@ class App:
         kind = self._engine_kind()
         action, confirm = ("g_apply", "apply_confirm") if kind == "game" else (
             f"{kind}_apply", f"{kind}_apply_confirm")
+        extra = ()
+        if kind == "media":
+            mode = self._export_mode(self.game_path)
+            extra = (self.T("video_" + mode), self.T("hint_" + mode))
         if messagebox.askyesno(self.T(action), self.T(confirm).format(
-                os.path.basename(trfile), self.game_path)):
+                os.path.basename(trfile), self.game_path, *extra)):
             self._run_applier(self.game_path, trfile, self.apply_script)
+
+    def _export_mode(self, path):
+        if os.path.isdir(path) or path.lower().endswith(mt_config.VIDEO_EXTS):
+            return self.video_mode.get()
+        return "external"
 
     def _run_applier(self, game_path, trfile, script):
         self.log(f"[apply] {script} {game_path} {trfile}")
         args = [game_path, trfile]
+        if script == "engines/subtitle_apply.py":
+            args.extend(("--mode", self._export_mode(game_path)))
         if script in ("engines/subtitle_apply.py", "engines/comic_apply.py"):
             languages = self.output_languages if trfile == self.out_file else None
             args.extend(("--target-language", (languages or self._languages())[1]))
-        self._run_engine_script(script, args, "apply",
-                                lambda cap: ("applied", game_path))
+        if script == "engines/subtitle_apply.py":
+            self._run_engine_script(script, args, "video", lambda cap: ("media_exported", cap.outputs))
+        else:
+            self._run_engine_script(script, args, "apply", lambda cap: ("applied", game_path))
 
     def open_out(self):
-        if self.out_file and os.path.exists(self.out_file):
-            os.startfile(os.path.dirname(self.out_file))
+        path = self.media_output or self.out_file
+        if path and os.path.exists(path):
+            os.startfile(os.path.dirname(os.path.abspath(path)))
 
     def save_env(self):
         try:
@@ -3484,6 +3562,11 @@ class App:
             self.logbox.see("end")
             self.logbox.config(state="disabled")
             return
+        if kind == "export_progress":
+            if not self.cancel.is_set():
+                self.barvar.set(payload)
+                self._set_stage("export_progress", payload)
+            return
         if kind == "prog":
             if not self.cancel.is_set():
                 stage, done, total, note = payload
@@ -3499,6 +3582,7 @@ class App:
         if kind == "done":
             dst, ok, drop = payload
             self.out_file = dst
+            self.media_output = None
             self.output_languages = self.pending_languages
             self.pending_languages = None
             self._update_actions()
@@ -3512,6 +3596,15 @@ class App:
                 self._offer_apply(dst)
             else:
                 messagebox.showinfo(self.T("msg_done_t"), self.T("msg_done_b").format(ok, drop, dst))
+        elif kind == "media_exported":
+            self.media_output = payload[0]
+            self.library_mark_applied(self.game_path)
+            self._update_actions()
+            self.barvar.set(100)
+            self._set_stage("media_applied", tone="ok")
+            self.detail_var.set(os.path.basename(self.media_output))
+            files = "\n".join(payload[:5]) + ("\n…" if len(payload) > 5 else "")
+            messagebox.showinfo(self.T("media_applied"), files)
         elif kind == "applied":
             self.log(f"[applied] {payload}")
             self.library_mark_applied(payload)
@@ -3561,11 +3654,11 @@ def _mark_running():
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _speech_worker():
-    # Execute only the bundled extractor. The working directory is the current
+def _media_worker(engine):
+    # Execute only a fixed bundled engine. The working directory is the current
     # queue item's output folder. Configuration always stays next to the EXE.
     import runpy
-    script = os.path.join(sys._MEIPASS, "engines", "media_extract.py")
+    script = os.path.join(sys._MEIPASS, "engines", engine)
     sys.argv = [script, *sys.argv[2:]]
     mt_config.engine_context.set((os.getcwd(), mt_config.env_path()))
     if sys.stdout is not None:
@@ -3584,7 +3677,9 @@ def main():
         if sys.platform == "win32":
             _mark_running()
         if sys.argv[1:2] == ["--speech-worker"]:
-            return _speech_worker()
+            return _media_worker("media_extract.py")
+        if sys.argv[1:2] == ["--export-subtitles"]:
+            return _media_worker("subtitle_apply.py")
     root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
     App(root)
     root.mainloop()

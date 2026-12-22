@@ -91,6 +91,20 @@ class StudioTest(TestCase):
         self.assertEqual(editor.cues[0].target,"好的")
         self.assertEqual(editor.cues[0].start,300)
         self.assertEqual(editor.cues[1].target,"")
+        self.assertEqual(editor.export_mode.current(), 0)
+        with patch.object(studio.messagebox, "showinfo") as success:
+            for index, suffix in ((0, ".edited.hard.mp4"), (1, ".edited.soft.mkv")):
+                editor.export_mode.current(index)
+                editor.export_btn.invoke()
+                until = time.monotonic()+15
+                while editor.stop_export is not None and time.monotonic()<until:
+                    root.update()
+                    time.sleep(.02)
+                self.assertIsNone(editor.stop_export)
+                self.assertTrue(movie.with_suffix(suffix).exists(), editor.status.get())
+                self.assertEqual(success.call_args.args[1], str(movie.with_suffix(suffix)))
+                self.assertTrue(editor.dirty)
+        editor.export_mode.current(2)
         with patch.object(studio.filedialog,"asksaveasfilename",return_value=str(self.base/"out.srt")):
             editor.export()
         self.assertIn("好的\nはい",(self.base/"out.srt").read_text(encoding="utf-8"))

@@ -458,9 +458,16 @@ def _det_subtitle(game_dir, files):
                 pass
     return False
 
-_MEDIA_EXTS = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".ts",
-               ".m2ts", ".webm", ".flv", ".m4v", ".3gp", ".ogv", ".rmvb", ".vob",
-               ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aac", ".amr")
+VIDEO_EXTS = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".ts",
+              ".m2ts", ".webm", ".flv", ".m4v", ".3gp", ".ogv", ".rmvb", ".vob")
+AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aac", ".amr")
+_MEDIA_EXTS = VIDEO_EXTS + AUDIO_EXTS
+
+
+def is_video_export(path):
+    return bool(re.search(r"\.(?:edited|[a-z]{2,3}(?:-[a-z0-9]{2,8})*)\.(?:hard\.mp4|soft\.mkv)$",
+                          os.fspath(path).lower()))
+
 
 def _det_media(game_dir, files):
     # 音视频（faster-whisper 听译）：一层子目录（Season 01/ 结构）也算

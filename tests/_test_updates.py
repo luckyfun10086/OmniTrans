@@ -29,7 +29,7 @@ class UpdateTests(TestCase):
         for key in ("browser_download_url","digest"):
             with patch.dict(self.release["assets"][0],{key:"https://example.invalid"}):
                 with self.assertRaises(ValueError):
-                    u.select_release(self.release)
+                    u.select_release(self.release, "4.0.1")
 
     def test_download_rejects_changed_bytes_and_truncation(self):
         rel = u.select_release(self.release,"4.0.0")

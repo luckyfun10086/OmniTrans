@@ -122,6 +122,30 @@ def main():
                 if output != base:
                     assert not (base/(name + "_subs.json")).exists()
         print("PASS packaged ASR, queue output isolation, SRT reuse, no Python on PATH")
+        if media.suffix.lower() == ".mp4":
+            from _test_video_export import digest, lum, subs, tracks
+            translation = output / (name + "_extracted_translated.json")
+            translation.write_text(json.dumps(dict.fromkeys(data, "你好，图书馆。")), encoding="utf-8")
+            assert not shutil.which("ffmpeg", path=env["PATH"])
+            before = digest(media)
+            for mode, suffix in (("external", ".zh.srt"), ("hard", ".zh.hard.mp4"), ("soft", ".zh.soft.mkv")):
+                cmd = [exe, "--export-subtitles", str(media), str(translation),
+                       "--mode", mode, "--target-language", "zh-CN"]
+                proc = subprocess.run(cmd, cwd=output, env=env, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      encoding="utf-8", errors="replace", timeout=150)
+                assert proc.returncode == 0, proc.stdout[-1500:]
+                result = media.with_suffix(suffix)
+                assert result.is_file() and digest(media) == before, proc.stdout[-1500:]
+                if mode == "external":
+                    assert "你好，图书馆。" in result.read_text(encoding="utf-8")
+                elif mode == "hard":
+                    assert tracks(result) == ["h264", "aac"]
+                    assert len(lum(result)) == len(lum(media))
+                else:
+                    assert tracks(result) == ["h264", "aac", "srt"]
+                    assert "你好，图书馆。" in subs(result)[0][2]
+                print("PASS packaged", mode, result.stat().st_size, "bytes, original intact")
 
 
 if __name__ == "__main__":

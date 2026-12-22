@@ -35,7 +35,7 @@ The Windows build has nine sections. Press Ctrl+1 through Ctrl+9 to switch betwe
 
 1. **Quick Translate** opens JSON and sets the source and target languages.
 2. **Game Localization** extracts text from games and offers manual patching or MTool export.
-3. **Video & Audio** loads existing subtitles or transcribes speech. The subtitle studio previews video, plays a cue and edits translations and timing independently for repeated lines. Export original, translated or bilingual SRT and WebVTT.
+3. **Video & Audio** loads existing subtitles or transcribes speech. The subtitle studio previews video, plays a cue and edits translations and timing independently for repeated lines. Export original, translated or bilingual cues as burned-in video, a switchable subtitle track, SRT or WebVTT.
 4. **Comics** supports image folders and CBZ. In the proofing window drag OCR boxes on the left and lettering on the right. Resize using the lower right handle. Save edits to the extraction manifest before exporting. Re-extraction backs up changed manifests to `*_comic.json.<timestamp>.bak`. Export uses numbered paths if the destination already exists.
 5. **Settings** configures the translation service and appearance. Online translation sends text to the chosen provider.
 6. **Library** tracks completed translations.
@@ -352,7 +352,21 @@ same-name `.srt` are reused as-is. Progress streams live into the GUI log.
   (`small` ≈ 486 MB by default); pick `tiny`…`large-v3` via `MT_ASR_MODEL` in
   `.env`. Slow HuggingFace downloads? Set `HF_ENDPOINT=https://hf-mirror.com`
 - Choose the speech language on the Video & Audio page. Selecting Japanese keeps slightly more audio around short pauses. For CLI use, run `python engines/media_extract.py "video.mp4" --source-language ja`. Without the flag, the CLI reads `MT_SL` from `.env` and defaults to automatic detection.
-- To transcribe again, copy the media to a folder without a matching `.srt` and extract it there. The desktop app outputs separate subtitles.
+- To transcribe again, copy the media to a folder without a matching `.srt` and extract it there. The source and earlier exports are preserved.
+
+#### Video export
+
+In **Video & Audio**, select the video and use **④ Export**. You can reuse an existing `_extracted_translated.json`. If the SRT was moved, a matching `_subs.json` beside the translation can restore its timing. Click **Show in folder** and play the new file.
+
+| Mode | Example output | Playback |
+| --- | --- | --- |
+| Burned-in MP4 (default) | `episode.zh.hard.mp4` | Always visible. H.264 re-encoding takes time and disk space. |
+| Soft subtitles MKV | `episode.zh.soft.mkv` | Copies video and audio and adds a switchable SubRip track. Use an MKV-compatible player. |
+| Subtitle file | `episode.zh.srt` | Load manually in your player. Standalone subtitles retain their format. |
+
+Repeated exports get numbers such as `episode.2.zh.hard.mp4`. Audio and standalone subtitle inputs only create subtitle files. Link a video in the studio to export edited cues in all three modes. Save SRT or WebVTT to keep an editable copy. Set **Auto-export media and comics** and choose the video mode before adding queue items.
+
+Windows builds include the video runtime. No separate FFmpeg installation is needed. For source builds run `python engines/subtitle_apply.py episode.mp4 episode_extracted_translated.json --mode hard`. CLI choices are `hard`, `soft` and `external`. Omitting the flag keeps the existing CLI subtitle-file behavior.
 
 ### Comics (image folders / CBZ)
 

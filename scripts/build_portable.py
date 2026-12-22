@@ -35,7 +35,7 @@ def verify(exe, files):
     if "catalog" in modules or "interest" in modules:
         raise RuntimeError("Unexpected discovery module in portable build")
     if not {"mt_config", "tkinterdnd2", "argparse", "av", "component_center", "subtitle_studio",
-            "comic_studio", "task_center", "app_updates", "engines.comic_lib",
+            "comic_studio", "subtitle_cues", "video_export", "task_center", "app_updates", "engines.comic_lib",
             "faster_whisper", "ctranslate2", "onnxruntime", "tokenizers", "numpy",
             "huggingface_hub._snapshot_download"} <= modules.keys():
         raise RuntimeError("Missing GUI or subtitle dependency")

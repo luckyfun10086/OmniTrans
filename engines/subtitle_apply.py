@@ -44,7 +44,45 @@ def write_new_subtitle(src, tl, text, protected):
             continue
         return dst
 
-def main():
+def _restore_timeline(path, trfile):
+    """Only recover a missing sibling SRT when both source and entry match."""
+    side = find_sidecar(trfile)
+    if not side or not path.lower().endswith(mt_config._MEDIA_EXTS):
+        return []
+    sibling = os.path.splitext(path)[0] + ".srt"
+    if os.path.exists(sibling):
+        return []
+    with open(side, encoding="utf-8") as f:
+        manifest = json.load(f)
+    if not manifest.get("src") or mt_config.project_path(manifest["src"]) not in {
+            mt_config.project_path(sibling), mt_config.project_path(path)}:
+        return []
+    entries = manifest.get("files", [])
+    if (len(entries) == 1 and entries[0]["format"] == "srt"
+            and mt_config.project_path(entries[0]["file"]) == mt_config.project_path(sibling)):
+        print(f"从清单恢复时间轴 / Restored timing from {side}")
+        return entries
+    return []
+
+
+def _videos(path, entries, mode):
+    if mode == "external":
+        return {}
+    if os.path.isfile(path):
+        if path.lower().endswith(mt_config.VIDEO_EXTS):
+            return {mt_config.project_path(entries[0]["file"]): [path]}
+        return {}
+    from media_extract import collect_media
+    videos = {}
+    for media in collect_media(path):
+        if media.lower().endswith(mt_config.VIDEO_EXTS) and mt_config.is_project_file(path, media):
+            stem = os.path.splitext(media)[0]
+            for ext in lib.SUB_EXTS:
+                videos.setdefault(mt_config.project_path(stem + ext), []).append(media)
+    return videos
+
+
+def main(*, checkpoint=lambda: None, progress=lambda percent: None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")   # Windows 控制台防 GBK 乱码；不换 wrapper 避免 GC 关流
     except Exception:
@@ -53,6 +91,7 @@ def main():
     parser.add_argument("path")
     parser.add_argument("translation")
     parser.add_argument("--bi", action="store_true")
+    parser.add_argument("--mode", choices=("hard", "soft", "external"), default="external")
     parser.add_argument("--target-language")
     args = parser.parse_args()
     path, trfile, bi = args.path, args.translation, args.bi
@@ -62,6 +101,8 @@ def main():
     if os.path.isfile(path):
         # 单文件入口只处理选中的字幕或媒体的同名字幕，避免使用其他文件的清单。
         _, entries, _ = sx.extract(path, tl)
+        if not entries:
+            entries = _restore_timeline(path, trfile)
         if not entries:
             raise SystemExit(f"无法读取选定文件的字幕 / No readable subtitles for: {path}")
     elif side := find_sidecar(trfile):
@@ -82,25 +123,37 @@ def main():
         raise SystemExit("没有找到可导出的字幕 / No subtitles to export")
 
     protected = {mt_config.project_path(e["file"]) for e in entries}
-    nfiles = napplied = ntotal = 0
+    videos = _videos(path, entries, args.mode)
+    outputs = []
+    napplied = ntotal = 0
     for entry in entries:
+        checkpoint()
         src = entry["file"]
-        if not os.path.isfile(src):
+        if os.path.isdir(path) and not os.path.isfile(src):
             print(f"  ! 原文件已不存在，跳过: {src}")
             continue
-        parsed = {"format": entry["format"], "eol": entry["eol"], "items": entry["items"]}
-        text, applied, total = lib.rebuild(parsed, tr, bi=bi)
-        dst = write_new_subtitle(src, tl, text, protected)
-        nfiles += 1
+        text, applied, total = lib.rebuild(entry, tr, bi=bi)
+        matches = videos.get(mt_config.project_path(src))
+        if matches:
+            from subtitle_cues import parsed_cues, timeline
+            from video_export import export_video
+            rows = list(timeline(parsed_cues(entry, tr), "both" if bi else "target"))
+            for video in matches:
+                print(f"  {args.mode} · {video}")
+                dst = export_video(video, rows, args.mode, tl, checkpoint=checkpoint, progress=progress)
+                outputs.append(dst)
+                print(f"  + {dst}  {applied}/{total} 条已翻译")
+        else:
+            dst = write_new_subtitle(src, tl, text, protected)
+            outputs.append(dst)
+            print(f"  + {dst}  {applied}/{total} 条已翻译")
         napplied += applied
         ntotal += total
-        print(f"  + {os.path.basename(src)} → {os.path.basename(dst)}  "
-              f"{applied}/{total} 条已翻译")
-    if not nfiles:
+    if not outputs:
         raise SystemExit("原字幕已移走，请重新提取 / No source subtitles remain")
-    mode = "（双语：译文在上原文在下）" if bi else ""
-    print(f"字幕回写完成：{napplied}/{ntotal} 条已翻译，其余保持原文；"
-          f"输出 {nfiles} 个文件（.{tl}. 后缀，原文件未改动）{mode}")
+    print(f"字幕回写完成：{napplied}/{ntotal} 条已翻译，其余保持原文。"
+          f"输出 {len(outputs)} 个文件，原文件未改动。")
+    return outputs
 
 if __name__ == "__main__":
     main()

@@ -1,11 +1,9 @@
 """Cue-level editing, playback and non-destructive subtitle export."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 import queue
-import re
 import sys
 import threading
 import time
@@ -14,80 +12,9 @@ from tkinter import filedialog, messagebox, ttk
 import wave
 
 from PIL import ImageTk
-from engines import subtitle_lib
+from subtitle_cues import Cue, export_cues, load_cues, milliseconds, stamp, timeline
+from video_export import export_video
 import mt_config
-
-
-def milliseconds(stamp):
-    m = re.fullmatch(r"(?:(\d+):)?([0-5]?\d):([0-5]\d)(?:[.,](\d{1,3}))?", stamp.strip())
-    if not m:
-        raise ValueError("时间格式 / Time format  00:00:01.250")
-    h, minute, second, fraction = m.groups()
-    return ((int(h or 0) * 60 + int(minute)) * 60 + int(second)) * 1000 + int((fraction or "0").ljust(3, "0"))
-
-
-def stamp(ms):
-    seconds, fraction = divmod(ms, 1000)
-    minutes, seconds = divmod(seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours:02}:{minutes:02}:{seconds:02}.{fraction:03}"
-
-
-@dataclass
-class Cue:
-    start: int
-    end: int
-    source: str
-    target: str = ""
-
-    def validate(self):
-        if self.start < 0 or self.end <= self.start:
-            raise ValueError("结束时间必须晚于开始时间 / End must be after start")
-        if not (self.source.strip() or self.target.strip()):
-            raise ValueError("字幕不能为空 / Empty subtitle")
-
-
-def load_cues(path, translations=None):
-    path = Path(path)
-    parsed = subtitle_lib.parse(path.read_bytes(), subtitle_lib._fmt_of(path.name))
-    cues = []
-    for item in parsed["items"]:
-        if item["kind"] == "raw":
-            continue
-        if item["kind"] == "dlg":
-            a, b = item["pre"].split(",")[1:3]
-        else:
-            a, b = item["timing"].split("-->", 1)
-            b = b.strip().split()[0] if b.strip() else ""
-        source = item["text"]
-        if not source.strip():
-            continue
-        target = (translations or {}).get(source, "")
-        cues.append(Cue(milliseconds(a), milliseconds(b), source, target if isinstance(target, str) else ""))
-    if not cues:
-        raise ValueError("没有找到字幕条目 / No cues found")
-    return cues
-
-
-def export_cues(path, cues, mode="both"):
-    path = Path(path)
-    vtt = path.suffix.lower() == ".vtt"
-    if not vtt and path.suffix.lower() != ".srt":
-        raise ValueError("请选择 SRT 或 VTT / Choose SRT or VTT")
-    blocks = ["WEBVTT"] if vtt else []
-    for i, cue in enumerate(cues, 1):
-        cue.validate()
-        target = cue.target.strip()
-        source = cue.source.strip()
-        body = source if mode == "source" else (target or source)
-        if mode == "both" and target and source and target != source:
-            body = target + "\n" + source
-        timing = f"{stamp(cue.start)} --> {stamp(cue.end)}"
-        if not vtt:
-            timing = timing.replace(".", ",")
-        blocks.append(f"{i}\n{timing}\n{body}")
-    with path.open("x", encoding="utf-8", newline="\r\n") as f:
-        f.write("\n\n".join(blocks) + "\n")
 
 
 def _open_segment(container, stream, start):
@@ -268,8 +195,14 @@ class SubtitleStudio:
         self.mode = ttk.Combobox(toolbar, values=[t("双语", "Bilingual"), t("译文", "Translation"),
                                                  t("原文", "Original")], width=12, state="readonly")
         self.mode.current(0)
-        ttk.Button(toolbar, text=t("导出字幕", "Export subtitles"), command=self.export,
-                   style="Accent.TButton").pack(side="right")
+        self.stop_export = None
+        self.export_btn = ttk.Button(toolbar, text=t("导出", "Export"), command=self.export,
+                                     style="Accent.TButton")
+        self.export_btn.pack(side="right")
+        self.export_mode = ttk.Combobox(toolbar, width=20, state="readonly",
+            values=[app.T("video_" + k) for k in ("hard", "soft", "external")])
+        self.export_mode.pack(side="right", padx=(0,8))
+        self._media_options()
         self.mode.pack(side="right", padx=8)
         body = ttk.Panedwindow(w, orient="horizontal")
         body.grid(row=1, column=0, sticky="nsew", padx=10)
@@ -385,6 +318,7 @@ class SubtitleStudio:
             (self.tr("音视频","Media"), " ".join("*"+e for e in mt_config._MEDIA_EXTS))])
         if path and self.commit():
             self.media = path
+            self._media_options()
             self.canvas.delete("all")
             self.show(self.index)
 
@@ -410,15 +344,72 @@ class SubtitleStudio:
         except Exception as exc:
             self.fail(exc)
 
+    def _media_options(self):
+        video = self.media and Path(self.media).suffix.lower() in mt_config.VIDEO_EXTS
+        self.export_mode.current(0 if video else 2)
+        self.export_mode.configure(state="readonly" if video else "disabled")
+
+    def _video(self, mode, rows):
+        media = self.media
+        self.preview.stop()
+        stop = self.stop_export = threading.Event()
+        events = queue.Queue()
+        self.export_btn.configure(text=self.tr("取消", "Cancel"))
+        self.status.set(self.tr("正在导出…", "Exporting…"))
+
+        def checkpoint():
+            if stop.is_set():
+                raise InterruptedError()
+
+        def run():
+            try:
+                output = export_video(media, rows, mode, "edited", checkpoint=checkpoint,
+                                      progress=lambda pct: events.put(("progress", pct)))
+                events.put(("done", output))
+            except InterruptedError:
+                events.put(("cancel", self.tr("已取消", "Cancelled")))
+            except Exception as exc:
+                events.put(("error", str(exc)))
+
+        def poll():
+            while not events.empty():
+                event, value = events.get()
+                if event == "progress":
+                    self.status.set(self.tr("正在导出", "Exporting") + f"  {value}%")
+                    continue
+                self.stop_export = None
+                self.export_btn.configure(text=self.tr("导出", "Export"))
+                self.status.set(value)
+                if event == "done":
+                    messagebox.showinfo(self.tr("导出完成", "Export complete"), value, parent=self.window)
+                elif event == "error":
+                    messagebox.showerror(self.tr("导出失败", "Export failed"), value, parent=self.window)
+                return
+            self.window.after(80, poll)
+
+        threading.Thread(target=run, daemon=True).start()
+        self.window.after(80, poll)
+
     def export(self):
+        if self.stop_export is not None:
+            self.stop_export.set()
+            return
         if not self.commit():
+            return
+        content = ("both","target","source")[self.mode.current()]
+        mode = ("hard", "soft", "external")[self.export_mode.current()]
+        if mode != "external":
+            try:
+                self._video(mode, list(timeline(self.cues, content)))
+            except ValueError as exc:
+                self.fail(exc)
             return
         path = filedialog.asksaveasfilename(parent=self.window, initialdir=str(self.path.parent),
                   initialfile=self.path.stem+".edited.srt", defaultextension=".srt",
                   filetypes=[("SubRip","*.srt"),("WebVTT","*.vtt")])
         if path:
             try:
-                export_cues(path, self.cues, ("both","target","source")[self.mode.current()])
+                export_cues(path, self.cues, content)
                 self.status.set(path)
                 self.dirty = False
             except FileExistsError:
@@ -427,7 +418,12 @@ class SubtitleStudio:
                 self.fail(exc)
 
     def close(self):
+        if self.stop_export is not None:
+            if messagebox.askyesno("OmniTrans", self.tr("取消当前视频导出？", "Cancel video export?"),
+                                   parent=self.window):
+                self.stop_export.set()
+            return
         if self.commit() and not self.dirty or messagebox.askyesno(
-                "OmniTrans",self.tr("放弃未导出的修改？","Discard unexported edits?"),parent=self.window):
+                "OmniTrans",self.tr("修改尚未另存为可编辑字幕，确定关闭？","Close without saving editable subtitles?"),parent=self.window):
             self.preview.stop()
             self.window.destroy()

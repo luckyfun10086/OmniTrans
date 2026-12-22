@@ -130,6 +130,24 @@ class QueueTest(TestCase):
             self.assertIn("Hello"+path.parent.name,path.with_suffix(".en.srt").read_text(encoding="utf-8"))
         self.assertFalse((self.base/"same_subs.json").exists())
 
+    def test_video_mode_saved_when_added(self):
+        from _test_video_export import sample, tracks
+        clip = self.base / "example.mp4"
+        sample(clip)
+        clip.with_suffix(".srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n", encoding="utf-8")
+        self.jobs.export.set(True)
+        self.assertEqual(self.jobs.video_mode.get(), "hard")
+        self.jobs.add([clip])
+        self.jobs.video_mode.set("soft")
+        self.jobs.add([clip])
+        self.jobs.video_mode.set("external")
+        with patch.object(mt_gui.Pipe, "mt_batch", return_value=["Hello"]):
+            self.jobs.start()
+            self.wait(lambda: all(j["status"] in ("done", "failed") for j in self.rows))
+        self.assertEqual([j["status"] for j in self.rows], ["done", "done"], self.rows)
+        self.assertEqual(tracks(self.rows[0]["output"]), ["h264", "aac"])
+        self.assertEqual(tracks(self.rows[1]["output"]), ["h264", "aac", "srt"])
+
     def test_cancel_while_paused(self):
         path = self.base/"A.json"
         path.write_text('{"こんにちは":""}',encoding="utf-8")

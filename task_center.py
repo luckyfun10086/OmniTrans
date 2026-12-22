@@ -44,10 +44,10 @@ class Journal:
                     job["status"] = "waiting"
                 self.rows.append(job)
 
-    def add(self, paths, sl, tl, export):
+    def add(self, paths, sl, tl, export, video_mode="hard"):
         for path in paths:
             self.rows.append(dict(id=uuid4().hex, src=os.path.abspath(path), sl=sl, tl=tl,
-                                  export=bool(export), status="waiting", attempts=0, output="",
+                                  export=bool(export), video_mode=video_mode, status="waiting", attempts=0, output="",
                                   error="", time=time.strftime("%m-%d %H:%M")))
         self.save()
 
@@ -86,6 +86,7 @@ class TaskCenter:
         ck = ttk.Checkbutton(toolbar,text=app.T("queue_export"),variable=self.export)
         app.text_widgets.append((ck,"queue_export"))
         ck.pack(side="right")
+        self.video_mode, self.video_buttons = app._video_modes(page)
         actions = ttk.Frame(page)
         actions.pack(side="bottom",fill="x",pady=(6,2))
         self.start_btn = app._button(actions, "queue_start", self.start,style="Accent.TButton")
@@ -144,7 +145,7 @@ class TaskCenter:
 
     def add(self, paths):
         if paths:
-            self.journal.add(paths,*self.app._languages(),self.export.get())
+            self.journal.add(paths,*self.app._languages(),self.export.get(),self.video_mode.get())
             self.render()
 
     def pick(self):

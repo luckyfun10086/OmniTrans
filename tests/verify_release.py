@@ -14,7 +14,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = """components updates export_isolation marker_spacing subtitle media comic
+CORE = """components updates export_isolation marker_spacing subtitle media video_export comic
 routing rpg rva rva_pipeline krkr renpy tyrano mtoolexport unity_roundtrip
 aibatch engine_matrix autonames custom loosejson""".split()
 GUI = """gui_feedback tasks subtitle_studio comic_studio gui_workspace

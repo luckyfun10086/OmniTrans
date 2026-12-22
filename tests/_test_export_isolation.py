@@ -113,6 +113,7 @@ class IsolationTest(unittest.TestCase):
         app = self.app
         app.log = Mock()
         app._run_engine_script = Mock()
+        app.video_mode = Mock(get=Mock(return_value="hard"))
         app.out_file = str(self.tr)
         app.output_languages = ("en", "ja")
         app._languages = Mock(return_value=("auto", "zh-CN"))
